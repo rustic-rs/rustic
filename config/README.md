@@ -56,10 +56,15 @@ options. Therefore `commandline arguments` have the highest precedence.
 
 ## Profiles
 
-Configuration files can be placed in the user's local config directory, e.g.
-`~/.config/rustic/` or in the global config dir, e.g. `/etc/rustic/`. You can
-use different config files, e.g. `myconfig.toml` and use the `-P` option to
-specify the profile name, e.g. `rustic -P myconfig`. env variables can be
+Rustic checks the user's config directory first, then the global config
+directory (e.g. `/etc/rustic/`), then the current working directory.
+
+On macOS the user's config directory is `~/Library/Application Support/rustic/`.
+On Linux it is `$XDG_CONFIG_HOME/rustic/` if `XDG_CONFIG_HOME` is an absolute
+path, and `~/.config/rustic/` otherwise.
+
+You can use different config files, e.g. `myconfig.toml` and use the `-P` option
+to specify the profile name, e.g. `rustic -P myconfig`. env variables can be
 substituted in config files using the `profile-substitute-env` option. This
 allows extra customization possibilities.
 

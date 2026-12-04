@@ -39,3 +39,26 @@ fn test_show_config_passes() -> TestResult<()> {
 
     Ok(())
 }
+
+#[test]
+fn test_profile_loop_is_an_error() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let profile = |name: &str| dir.path().join(format!("{name}.toml"));
+    for (name, uses) in [("a", "b"), ("b", "a")] {
+        std::fs::write(
+            profile(name),
+            format!("[global]\nuse-profiles = [{:?}]\n", profile(uses)),
+        )?;
+    }
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustic"))
+        .arg("-P")
+        .arg(profile("a"))
+        .arg("show-config")
+        .output()?;
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("uses itself"));
+
+    Ok(())
+}

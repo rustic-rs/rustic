@@ -7,29 +7,46 @@ use rustic_testing::TestResult;
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
-fn rustic_runner(repo_dir: &Path) -> Command {
+fn rustic_runner(empty_profile: &Path, repo_dir: &Path) -> Command {
     let mut runner = Command::new(env!("CARGO_BIN_EXE_rustic"));
     runner
+        .arg("--use-profile")
+        .arg(empty_profile)
         .arg("-r")
         .arg(repo_dir)
         .args(["--password", "test", "--no-progress", "--no-cache"]);
     runner
 }
 
-fn setup_repo_with_source() -> TestResult<(TempDir, std::path::PathBuf, std::path::PathBuf)> {
+fn setup_repo_with_source() -> TestResult<(
+    TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+)> {
     let temp_dir = tempdir()?;
+    let empty_profile = temp_dir.path().join("empty.toml");
+    std::fs::write(&empty_profile, "")?;
     let repo_dir = temp_dir.path().join("repo");
     let source = temp_dir.path().join("source");
     std::fs::create_dir(&source)?;
     std::fs::write(source.join("file.txt"), "hello")?;
 
-    rustic_runner(&repo_dir).arg("init").assert().success();
+    rustic_runner(&empty_profile, &repo_dir)
+        .arg("init")
+        .assert()
+        .success();
 
-    Ok((temp_dir, repo_dir, source))
+    Ok((temp_dir, empty_profile, repo_dir, source))
 }
 
-fn create_backup(repo_dir: &Path, source: &Path, host: &str) -> TestResult<()> {
-    rustic_runner(repo_dir)
+fn create_backup(
+    empty_profile: &Path,
+    repo_dir: &Path,
+    source: &Path,
+    host: &str,
+) -> TestResult<()> {
+    rustic_runner(empty_profile, repo_dir)
         .args(["backup", "--host", host])
         .arg(source)
         .assert()
@@ -66,12 +83,12 @@ fn run_forget_json(args: &[&str]) -> TestResult<Vec<Value>> {
 
 #[test]
 fn test_forget_config_filter_hosts_grouped() -> TestResult<()> {
-    let (temp_dir, repo_dir, source) = setup_repo_with_source()?;
+    let (temp_dir, empty_profile, repo_dir, source) = setup_repo_with_source()?;
 
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "b")?;
-    create_backup(&repo_dir, &source, "b")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "b")?;
+    create_backup(&empty_profile, &repo_dir, &source, "b")?;
 
     let profile = write_profile(
         temp_dir.path(),
@@ -105,7 +122,7 @@ keep-last = 1
         .assert()
         .success();
 
-    let snaps_out = rustic_runner(&repo_dir)
+    let snaps_out = rustic_runner(&empty_profile, &repo_dir)
         .args(["snapshots", "--json"])
         .output()?;
     assert!(snaps_out.status.success());
@@ -124,10 +141,10 @@ keep-last = 1
 
 #[test]
 fn test_forget_config_filter_ids_latest() -> TestResult<()> {
-    let (temp_dir, repo_dir, source) = setup_repo_with_source()?;
+    let (temp_dir, empty_profile, repo_dir, source) = setup_repo_with_source()?;
 
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "b")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "b")?;
 
     let profile = write_profile(
         temp_dir.path(),
@@ -160,11 +177,11 @@ filter-hosts = ["a"]
 
 #[test]
 fn test_forget_config_filter_last_post_process() -> TestResult<()> {
-    let (temp_dir, repo_dir, source) = setup_repo_with_source()?;
+    let (temp_dir, empty_profile, repo_dir, source) = setup_repo_with_source()?;
 
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
 
     let profile = write_profile(
         temp_dir.path(),
@@ -190,14 +207,14 @@ keep-none = true
 
 #[test]
 fn test_forget_config_filter_precedence() -> TestResult<()> {
-    let (temp_dir, repo_dir, source) = setup_repo_with_source()?;
+    let (temp_dir, empty_profile, repo_dir, source) = setup_repo_with_source()?;
 
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "a")?;
-    create_backup(&repo_dir, &source, "b")?;
-    create_backup(&repo_dir, &source, "b")?;
-    create_backup(&repo_dir, &source, "c")?;
-    create_backup(&repo_dir, &source, "c")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "a")?;
+    create_backup(&empty_profile, &repo_dir, &source, "b")?;
+    create_backup(&empty_profile, &repo_dir, &source, "b")?;
+    create_backup(&empty_profile, &repo_dir, &source, "c")?;
+    create_backup(&empty_profile, &repo_dir, &source, "c")?;
 
     let profile = write_profile(
         temp_dir.path(),

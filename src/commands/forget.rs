@@ -122,13 +122,13 @@ impl ForgetCmd {
 
         let groups = if self.ids.is_empty() {
             ForgetGroups::from_grouped_snapshots_with_retention(
-                get_grouped_snapshots(&repo, group_by, &[])?,
+                get_grouped_snapshots(&repo, group_by, &[], &config.forget.filter)?,
                 &config.forget.keep,
                 &now,
             )?
         } else {
             ForgetGroups::from_snapshots(
-                repo.get_snapshots_from_strs(&self.ids, |sn| config.snapshot_filter.matches(sn))?,
+                repo.get_snapshots_from_strs(&self.ids, |sn| config.forget.filter.matches(sn))?,
                 &now,
             )
         };
@@ -161,5 +161,102 @@ impl ForgetCmd {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{EntryPoint, RusticCmd};
+    use clap::Parser;
+    use conflate::Merge;
+
+    fn resolve_forget_config(args: &[&str], profile_toml: &str) -> RusticConfig {
+        let entry = EntryPoint::try_parse_from(args).expect("CLI args should parse");
+        let mut config = entry.config.clone();
+        let file_config: RusticConfig =
+            toml::from_str(profile_toml).expect("profile TOML should parse");
+        config.merge(file_config);
+        match &entry.commands {
+            RusticCmd::Forget(cmd) => cmd
+                .override_config(config)
+                .expect("override_config should succeed"),
+            other => panic!("expected Forget command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn forget_filter_precedence_config_and_cli() {
+        // 1. Only [forget] filter
+        let cfg = resolve_forget_config(
+            &["rustic", "forget"],
+            r#"
+[forget]
+filter-hosts = ["a"]
+filter-last = "2"
+"#,
+        );
+        let filter = serde_json::to_value(&cfg.forget.filter).unwrap();
+        assert_eq!(filter["filter-hosts"], serde_json::json!(["a"]));
+        assert_eq!(filter["filter-last"], serde_json::json!("2"));
+
+        // 2. Only [snapshot-filter]
+        let cfg = resolve_forget_config(
+            &["rustic", "forget"],
+            r#"
+[snapshot-filter]
+filter-hosts = ["snap"]
+"#,
+        );
+        let filter = serde_json::to_value(&cfg.forget.filter).unwrap();
+        assert_eq!(filter["filter-hosts"], serde_json::json!(["snap"]));
+
+        // 3. [forget] overrides [snapshot-filter] on same field and merges other fields
+        let cfg = resolve_forget_config(
+            &["rustic", "forget"],
+            r#"
+[snapshot-filter]
+filter-hosts = ["snap"]
+filter-labels = ["snap-label"]
+
+[forget]
+filter-hosts = ["forget-host"]
+"#,
+        );
+        let filter = serde_json::to_value(&cfg.forget.filter).unwrap();
+        assert_eq!(filter["filter-hosts"], serde_json::json!(["forget-host"]));
+        assert_eq!(filter["filter-labels"], serde_json::json!(["snap-label"]));
+
+        // 4. CLI --filter-host AFTER `forget` overrides [forget] and [snapshot-filter]
+        let cfg = resolve_forget_config(
+            &["rustic", "forget", "--filter-host", "cli"],
+            r#"
+[snapshot-filter]
+filter-hosts = ["snap"]
+
+[forget]
+filter-hosts = ["forget-host"]
+filter-labels = ["forget-label"]
+"#,
+        );
+        let filter = serde_json::to_value(&cfg.forget.filter).unwrap();
+        assert_eq!(filter["filter-hosts"], serde_json::json!(["cli"]));
+        assert_eq!(filter["filter-labels"], serde_json::json!(["forget-label"]));
+
+        // 5. CLI --filter-host BEFORE `forget` overrides [forget] and [snapshot-filter]
+        let cfg = resolve_forget_config(
+            &["rustic", "--filter-host", "cli", "forget"],
+            r#"
+[snapshot-filter]
+filter-hosts = ["snap"]
+
+[forget]
+filter-hosts = ["forget-host"]
+filter-labels = ["forget-label"]
+"#,
+        );
+        let filter = serde_json::to_value(&cfg.forget.filter).unwrap();
+        assert_eq!(filter["filter-hosts"], serde_json::json!(["cli"]));
+        assert_eq!(filter["filter-labels"], serde_json::json!(["forget-label"]));
     }
 }

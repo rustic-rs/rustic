@@ -1,6 +1,7 @@
 use anyhow::Result;
 use assert_cmd::Command;
 use flate2::read::GzDecoder;
+use predicates::prelude::PredicateBooleanExt;
 use rstest::{fixture, rstest};
 use rustic_testing::TestResult;
 use std::{fs::File, path::Path};
@@ -108,6 +109,62 @@ fn test_rustic_repo_passes(rustic_repo: Result<TestSource>) -> TestResult<()> {
             .assert()
             .success()
             .stdout(predicates::str::contains("1 -"));
+    }
+
+    Ok(())
+}
+
+#[rstest]
+fn test_snapshots_columns(rustic_repo: Result<TestSource>) -> TestResult<()> {
+    let rustic_repo = rustic_repo?;
+    let rustic_repo_path = rustic_repo.into_path();
+    let rustic_repo_path = rustic_repo_path.path();
+
+    // columns are shown in the given order, numeric columns stay right-aligned
+    {
+        let mut runner = rustic_runner(rustic_repo_path, "rustic")?;
+        runner
+            .args(["snapshots", "--columns", "size,id,host"])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains(
+                "|      Size | ID       | Host    |",
+            ))
+            .stdout(predicates::str::contains(
+                "| 240.5 KiB | 31d477a2 | TowerPC |",
+            ))
+            .stdout(predicates::str::contains("Time").not())
+            .stdout(predicates::str::contains("2 snapshot(s)"));
+    }
+
+    // empty cells at the start of a row must not shift the other columns
+    {
+        let mut runner = rustic_runner(rustic_repo_path, "rustic")?;
+        runner
+            .args(["snapshots", "--columns", "label,paths,id"])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("| Label | Paths | ID       |"))
+            .stdout(predicates::str::contains("|       | src   | 31d477a2 |"));
+    }
+
+    // unknown column names are rejected
+    {
+        let mut runner = rustic_runner(rustic_repo_path, "rustic")?;
+        runner
+            .args(["snapshots", "--columns", "id,bogus"])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains("invalid value 'bogus'"));
+    }
+
+    // columns only apply to the table output
+    {
+        let mut runner = rustic_runner(rustic_repo_path, "rustic")?;
+        runner
+            .args(["snapshots", "--columns", "id", "--json"])
+            .assert()
+            .failure();
     }
 
     Ok(())

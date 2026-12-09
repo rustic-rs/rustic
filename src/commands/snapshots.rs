@@ -10,6 +10,7 @@ use crate::{
 
 use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::Result;
+use clap::ValueEnum;
 use derive_more::From;
 
 use rustic_core::{ProgressBars, ProgressType, SnapshotGroup, repofile::SnapshotFile};
@@ -17,6 +18,32 @@ use serde::Serialize;
 
 #[cfg(feature = "tui")]
 use crate::commands::tui;
+
+/// Columns of the table output of the `snapshots` command
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SnapshotColumn {
+    /// Snapshot ID (with the number of identical follow-up snapshots, if summarized)
+    Id,
+    /// Snapshot time
+    Time,
+    /// Host name
+    Host,
+    /// Label
+    Label,
+    /// Tags
+    Tags,
+    /// Paths
+    Paths,
+    /// Number of files processed
+    Files,
+    /// Number of directories processed
+    Dirs,
+    /// Size of the processed data
+    Size,
+    /// Number of errors during backup
+    Errors,
+}
 
 /// `snapshot` subcommand
 #[derive(clap::Parser, Command, Debug, Serialize)]
@@ -39,9 +66,22 @@ pub(crate) struct SnapshotCmd {
     #[clap(long, conflicts_with_all = &["long", "json"])]
     all: bool,
 
+    /// Columns to show in the table output, in the given order (comma-separated)
+    ///
+    /// By default, id, time, host, label, tags and paths are shown, plus files, dirs, size
+    /// (and errors, if any occurred) if summaries are available.
+    #[clap(
+        long,
+        value_enum,
+        value_delimiter = ',',
+        value_name = "COLUMNS",
+        conflicts_with_all = &["long", "json"]
+    )]
+    columns: Vec<SnapshotColumn>,
+
     #[cfg(feature = "tui")]
     /// Run in interactive UI mode
-    #[clap(long, short)]
+    #[clap(long, short, conflicts_with = "columns")]
     pub interactive: bool,
 }
 

@@ -31,17 +31,16 @@ pub(crate) enum Alignment {
 /// columns are separated by |
 /// Alignment of columns is set in the header using '<' and '>' , e.g. "| left | left <|> center <|> right |"
 fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = Vec<&str>>) {
-    let mut rows = value
+    let mut lines = value
         .split("---\n")
         .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| line.trim_matches('|').split('|').map(str::trim));
+        .filter(|line| !line.is_empty());
 
     // parse header and extract alignment
     let mut headers = Vec::new();
     let mut alignments = Vec::new();
-    if let Some(header_cells) = rows.next() {
-        for raw in header_cells {
+    if let Some(header_line) = lines.next() {
+        for raw in header_line.trim_matches('|').split('|').map(str::trim) {
             let (title, align) = match (raw.strip_prefix('>'), raw.strip_suffix('<')) {
                 // "> Title <" -> centered
                 (Some(rest), _) if rest.ends_with('<') => {
@@ -58,7 +57,19 @@ fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = 
             alignments.push(align);
         }
     }
-    (headers, alignments, rows.map(|r| r.collect()))
+    let num_columns = headers.len();
+    let rows = lines.map(move |line| {
+        // A row ends with a single "|" (which is not part of the last cell). A leading "|" is
+        // only dropped if the row has more cells than the header, i.e. if it is written as
+        // "| a | b |". Otherwise it separates an empty first cell from the second one.
+        let line = line.strip_suffix('|').unwrap_or(line);
+        let mut cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() > num_columns && cells.first().is_some_and(|c| c.is_empty()) {
+            _ = cells.remove(0);
+        }
+        cells
+    });
+    (headers, alignments, rows)
 }
 
 impl From<Alignment> for CellAlignment {
@@ -230,4 +241,22 @@ pub fn tui_snapshot_diff_details(
         process_row(row);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_table_keeps_empty_first_and_last_cells() {
+        let (headers, aligns, rows) =
+            parse_table("A | > B | C\n---\n | 1 | |\n---\nx | 2 | y |\n---\n| p | q | r |\n---\n");
+        assert_eq!(headers, vec!["A", " B", "C"]);
+        assert!(matches!(aligns[1], Alignment::Right));
+        let rows: Vec<_> = rows.collect();
+        assert_eq!(
+            rows,
+            vec![vec!["", "1", ""], vec!["x", "2", "y"], vec!["p", "q", "r"]]
+        );
+    }
 }

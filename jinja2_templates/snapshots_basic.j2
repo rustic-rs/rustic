@@ -1,35 +1,57 @@
 {# Template for basic snapshots output in a table #}
-{% filter table %}
-{# print header of the table #}
-ID | Time | Host | Label | Tags | Paths
+{# Columns can be chosen with `snapshots --columns`; if not given, the default columns are used #}
+{% set cols = opts.columns if opts is defined and opts.columns else [] %}
+{% if not cols %}
+{% set cols = ["id", "time", "host", "label", "tags", "paths"] %}
 {% if snapshots|selectattr('summary') | list %}
 {% if snapshots|selectattr('summary.total_files_processed', 'defined') | list %}
-|> Files
+{% set cols = cols + ["files"] %}
 {% endif %}
 {% if snapshots|selectattr('summary.total_dirs_processed', 'defined') | list %}
-|> Dirs
+{% set cols = cols + ["dirs"] %}
 {% endif %}
 {% if snapshots|selectattr('summary.total_bytes_processed', 'defined') | list %}
-|> Size
+{% set cols = cols + ["size"] %}
 {% endif %}
 {# "Errors" column is only added, if some errors exist #}
 {% if snapshots|selectattr('summary.error_count', 'defined') | selectattr('summary.error_count', 'gt', 0) | list %}
-|> Errors
+{% set cols = cols + ["errors"] %}
 {% endif %}
 {% endif %}
+{% endif %}
+{# header titles; numeric columns are right-aligned using the "> " prefix #}
+{% set titles = {"id": "ID", "time": "Time", "host": "Host", "label": "Label", "tags": "Tags", "paths": "Paths", "files": "> Files", "dirs": "> Dirs", "size": "> Size", "errors": "> Errors"} %}
+{% filter table %}
+{# print header of the table #}
+{% set ns = namespace(header=[]) %}
+{% for c in cols %}
+{% set ns.header = ns.header + [titles[c]] %}
+{% endfor %}
+{{ ns.header | join(" | ") }}
 ---
 {% for s in snapshots %}
   {# Compute a "(+x)" if we have a count and it is > 1 #}
   {% set count = (counts | default([]))[loop.index0] | default(1) %}
-  {% if count > 1 %}
-    {% set print_count = "(+%d)" | format(count-1) %}
-  {% endif %}
+  {% set print_count = "(+%d)" | format(count-1) if count > 1 else "" %}
+  {% set summary = s.summary if s.summary is defined else {} %}
+  {% set values = {
+    "id": s.id[:8] ~ " " ~ print_count,
+    "time": s.time | timeformat,
+    "host": s.hostname,
+    "label": s.label,
+    "tags": s.tags | join("\n"),
+    "paths": s.paths | join("\n"),
+    "files": summary.total_files_processed,
+    "dirs": summary.total_dirs_processed,
+    "size": summary.total_bytes_processed | filesizeformat(true) if summary.total_bytes_processed is defined else "",
+    "errors": summary.error_count,
+  } %}
   {# print row of the table #}
-  {{s.id[:8]}} {{print_count}} | {{s.time | timeformat}} | {{s.hostname}} | {{s.label}} | {{s.tags | join("\n")}} | {{s.paths | join("\n")}} |
-  {% if s.summary is defined %}
-  {{s.summary.total_files_processed}} | {{ s.summary.total_dirs_processed}} | {{s.summary.total_bytes_processed | filesizeformat(true)}} |
-  {{s.summary.error_count}}
-  {% endif %}
+  {% set ns = namespace(row=[]) %}
+  {% for c in cols %}
+  {% set ns.row = ns.row + [values[c]] %}
+  {% endfor %}
+  {{ ns.row | join(" | ") }} |
   ---
 {% endfor %}
 {% endfilter %}

@@ -412,3 +412,51 @@ fn test_copy_to_failing_target_fails() -> TestResult<()> {
 
     Ok(())
 }
+
+#[test]
+fn test_snapshots_table_is_ordered_by_time() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = temp_dir.path().join("source");
+    std::fs::create_dir(&source)?;
+
+    // Each snapshot has different content, so each one has its own tree.
+    for i in 0..8 {
+        std::fs::write(source.join("file.txt"), format!("content {i}"))?;
+        rustic_runner(&temp_dir)?
+            .arg("backup")
+            .arg(&source)
+            .assert()
+            .success();
+    }
+
+    let json_output = rustic_runner(&temp_dir)?
+        .args(["snapshots", "--json"])
+        .output()?;
+    assert!(json_output.status.success());
+    let snapshots: serde_json::Value = serde_json::from_slice(&json_output.stdout)?;
+    let expected: Vec<String> = snapshots[0]["snapshots"]
+        .as_array()
+        .expect("snapshots are a list")
+        .iter()
+        .map(|sn| sn["id"].as_str().expect("id is a string")[..8].to_string())
+        .collect();
+    assert_eq!(expected.len(), 8);
+
+    let table_output = rustic_runner(&temp_dir)?.arg("snapshots").output()?;
+    assert!(table_output.status.success());
+    let stdout = String::from_utf8(table_output.stdout)?;
+    let listed: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("| "))
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|id| expected.iter().any(|e| e == id))
+        .map(str::to_string)
+        .collect();
+
+    assert_eq!(
+        listed, expected,
+        "the snapshots table is not ordered by time: {stdout}"
+    );
+
+    Ok(())
+}

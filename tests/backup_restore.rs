@@ -343,6 +343,75 @@ fn test_backup_and_restore_passes() -> TestResult<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn test_restore_windows_snapshot_path() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = tempdir()?;
+    let nested = source.path().join("C/tmp/src");
+    std::fs::create_dir_all(&nested)?;
+    std::fs::write(nested.join("file.txt"), b"nested")?;
+
+    rustic_runner(&temp_dir)?
+        .args(["backup", "--as-path", "/"])
+        .arg(source.path())
+        .assert()
+        .success();
+
+    let restored = temp_dir.path().join("restored");
+    rustic_runner(&temp_dir)?
+        .args(["restore", r"latest:C:\tmp\src"])
+        .arg(&restored)
+        .assert()
+        .success();
+    assert_eq!(std::fs::read(restored.join("file.txt"))?, b"nested");
+
+    rustic_runner(&temp_dir)?
+        .args(["restore", r"latest:C:\tmp\missing"])
+        .arg(temp_dir.path().join("missing"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not found in tree"));
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_restore_literal_windows_style_path_takes_precedence() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = tempdir()?;
+    let nested = source.path().join("C/tmp/src");
+    let literal = source.path().join(r"C:\tmp\src");
+    std::fs::create_dir_all(&nested)?;
+    std::fs::create_dir(&literal)?;
+    std::fs::write(nested.join("file.txt"), b"nested")?;
+    std::fs::write(literal.join("file.txt"), b"literal")?;
+    std::fs::write(source.path().join("C:"), b"not a directory")?;
+
+    rustic_runner(&temp_dir)?
+        .args(["backup", "--as-path", "/"])
+        .arg(source.path())
+        .assert()
+        .success();
+
+    let restored = temp_dir.path().join("restored");
+    rustic_runner(&temp_dir)?
+        .args(["restore", r"latest:C:\tmp\src"])
+        .arg(&restored)
+        .assert()
+        .success();
+    assert_eq!(std::fs::read(restored.join("file.txt"))?, b"literal");
+
+    rustic_runner(&temp_dir)?
+        .args(["restore", "latest:C:/tmp/src"])
+        .arg(temp_dir.path().join("not-a-directory"))
+        .assert()
+        .failure();
+
+    Ok(())
+}
+
 #[test]
 fn test_ls_json_long_has_metadata() -> TestResult<()> {
     let temp_dir = setup()?;

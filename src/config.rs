@@ -121,11 +121,30 @@ impl RusticConfig {
         merge_logs: &mut Vec<(Level, String)>,
         level_missing: Level,
     ) -> Result<(), FrameworkError> {
-        let profile_filename = if profile.ends_with(".toml") {
-            profile.to_string()
-        } else {
-            profile.to_string() + ".toml"
-        };
+        self.merge_profile_chain(profile, &mut Vec::new(), merge_logs, level_missing)
+    }
+
+    /// Like [`Self::merge_profile`], but `merging` holds the profiles currently being merged,
+    /// so that a profile which (indirectly) uses itself is reported instead of recursing forever.
+    fn merge_profile_chain(
+        &mut self,
+        profile: &str,
+        merging: &mut Vec<String>,
+        merge_logs: &mut Vec<(Level, String)>,
+        level_missing: Level,
+    ) -> Result<(), FrameworkError> {
+        let name = profile.strip_suffix(".toml").unwrap_or(profile);
+        if merging.iter().any(|p| p == name) {
+            let chain = merging
+                .iter()
+                .map(String::as_str)
+                .chain([name])
+                .join(" -> ");
+            return Err(FrameworkErrorKind::ConfigError
+                .context(format!("profile `{name}` uses itself: {chain}"))
+                .into());
+        }
+        let profile_filename = name.to_string() + ".toml";
         let paths = get_config_paths(&profile_filename);
 
         if let Some(path) = paths.iter().find(|path| path.exists()) {
@@ -147,9 +166,11 @@ impl RusticConfig {
                 merge_logs.push((Level::Warn, "Option `profile-substitute-env` is given without any profiles to load! Note that this option does NOT apply to the file where it is specified!".to_string()));
             }
             // if "use_profile" is defined in config file, merge the referenced profiles first
+            merging.push(name.to_owned());
             for profile in &config.global.use_profiles.clone() {
-                config.merge_profile(profile, merge_logs, Level::Warn)?;
+                config.merge_profile_chain(profile, merging, merge_logs, Level::Warn)?;
             }
+            _ = merging.pop();
             self.merge(config);
         } else {
             let paths_string = paths.iter().map(|path| path.display()).join(", ");

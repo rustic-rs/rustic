@@ -5510,6 +5510,7 @@ dependencies = [
  "quickcheck_macros",
  "ratatui",
  "ratatui-textarea",
+ "regex-lite",
  "reqwest",
  "rhai",
  "rstest",

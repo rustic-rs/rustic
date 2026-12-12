@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.12.1](https://github.com/rustic-rs/rustic/compare/v0.12.0...v0.12.1) - 2026-12-12
+
+### Added
+
+- Use minijinja for output templates ([#2006](https://github.com/rustic-rs/rustic/pull/2006))
+
+### Fixed
+
+- *(config)* report profiles that use themselves instead of overflowing the stack ([#2015](https://github.com/rustic-rs/rustic/pull/2015))
+
 ## [0.12.0](https://github.com/rustic-rs/rustic/compare/v0.11.4...v0.12.0) - 2026-11-17
 
 ### Added

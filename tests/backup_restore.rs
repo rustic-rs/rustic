@@ -445,17 +445,31 @@ fn test_snapshots_table_is_ordered_by_time() -> TestResult<()> {
     let table_output = rustic_runner(&temp_dir)?.arg("snapshots").output()?;
     assert!(table_output.status.success());
     let stdout = String::from_utf8(table_output.stdout)?;
-    let listed: Vec<String> = stdout
+    let table_rows: Vec<(String, String)> = stdout
         .lines()
         .filter_map(|line| line.strip_prefix("| "))
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|id| expected.iter().any(|e| e == id))
-        .map(str::to_string)
+        .filter_map(|line| {
+            let mut cells = line.split('|');
+            let id = cells.next()?.trim();
+            let time = cells.next()?.trim();
+            expected
+                .iter()
+                .any(|expected_id| expected_id == id)
+                .then(|| (id.to_string(), time.to_string()))
+        })
         .collect();
 
     assert_eq!(
-        listed, expected,
+        table_rows
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>(),
+        expected,
         "the snapshots table is not ordered by time: {stdout}"
+    );
+    assert!(
+        table_rows.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+        "the snapshots table timestamps are not in chronological order: {stdout}"
     );
 
     Ok(())

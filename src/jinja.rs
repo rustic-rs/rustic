@@ -27,12 +27,27 @@ pub(crate) enum Alignment {
 }
 
 /// helper func for parsing a table from a string
-/// rows are strictly separated by "---\n", prependended by whitespaces, first row is taken as header
+/// rows are separated by a line containing "---", first row is taken as header
 /// columns are separated by |
 /// Alignment of columns is set in the header using '<' and '>' , e.g. "| left | left <|> center <|> right |"
 fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = Vec<&str>>) {
-    let mut rows = value
-        .split("---\n")
+    let mut row_slices = Vec::new();
+    let mut row_start = 0;
+    let mut offset = 0;
+    for line in value.split_inclusive('\n') {
+        let line_end = offset + line.len();
+        if line.trim_end_matches(['\r', '\n']).trim() == "---" {
+            row_slices.push(&value[row_start..offset]);
+            row_start = line_end;
+        }
+        offset = line_end;
+    }
+    if row_start < value.len() {
+        row_slices.push(&value[row_start..]);
+    }
+
+    let mut rows = row_slices
+        .into_iter()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| line.trim_matches('|').split('|').map(str::trim));
@@ -230,4 +245,24 @@ pub fn tui_snapshot_diff_details(
         process_row(row);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_table;
+
+    #[test]
+    fn parse_table_accepts_lf_and_crlf() {
+        for newline in ["\n", "\r\n"] {
+            let input = ["Name | Value", "---", "one | 1", "---", "two | 2", ""].join(newline);
+
+            let (headers, _, rows) = parse_table(&input);
+
+            assert_eq!(headers, ["Name", "Value"]);
+            assert_eq!(
+                rows.collect::<Vec<_>>(),
+                [vec!["one", "1"], vec!["two", "2"]]
+            );
+        }
+    }
 }

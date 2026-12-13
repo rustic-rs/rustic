@@ -21,7 +21,7 @@ use rustic_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{RUSTIC_APP, config::hooks::Hooks};
+use crate::{RUSTIC_APP, config::hooks::Hooks, filtering::SnapshotFilter};
 
 pub(super) mod constants {
     pub(super) const MAX_PASSWORD_RETRIES: usize = 5;
@@ -209,23 +209,28 @@ pub fn get_global_grouped_snapshots<S: Open>(
     ids: &[String],
 ) -> Result<Grouped<SnapshotFile>> {
     let config = RUSTIC_APP.config();
-    get_grouped_snapshots(repo, config.global.group_by.unwrap_or_default(), ids)
+    get_grouped_snapshots(
+        repo,
+        config.global.group_by.unwrap_or_default(),
+        ids,
+        &config.snapshot_filter,
+    )
 }
 
 pub fn get_grouped_snapshots<S: Open>(
     repo: &Repository<S>,
     group_by: SnapshotGroupCriterion,
     ids: &[String],
+    filter: &SnapshotFilter,
 ) -> Result<Grouped<SnapshotFile>> {
-    let config = RUSTIC_APP.config();
     let snapshots = if ids.is_empty() {
-        repo.get_matching_snapshots(|sn| config.snapshot_filter.matches(sn))?
+        repo.get_matching_snapshots(|sn| filter.matches(sn))?
     } else {
-        repo.get_snapshots_from_strs(ids, |sn| config.snapshot_filter.matches(sn))?
+        repo.get_snapshots_from_strs(ids, |sn| filter.matches(sn))?
     };
     let mut group = Grouped::from_items(snapshots, group_by);
     for group in &mut group.groups {
-        config.snapshot_filter.post_process(&mut group.items);
+        filter.post_process(&mut group.items);
     }
 
     Ok(group)

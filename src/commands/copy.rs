@@ -3,12 +3,12 @@
 use crate::{
     Application, RUSTIC_APP, RusticConfig,
     commands::init::init_credentials,
-    helpers::table_with_titles,
+    jinja::output_copy,
     repository::{AllRepositoryOptions, IndexedRepo, Repo, get_snapots_from_ids},
     status_err,
 };
 use abscissa_core::{Command, FrameworkError, Runnable, Shutdown, config::Override};
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use conflate::Merge;
 use log::{Level, error, info, log};
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,7 @@ impl CopyCmd {
         // sort for nicer output
         snapshots.sort_unstable();
 
+        let mut is_err = false;
         for target in &config.copy.targets {
             let mut merge_logs = Vec::new();
             let mut target_config = RusticConfig::default();
@@ -100,9 +101,14 @@ impl CopyCmd {
                 target_opt.run(|target_repo| self.copy(&repo, target_repo, target_opt, &snapshots))
             {
                 error!("error copying to target: {err}");
+                is_err = true;
             }
         }
-        Ok(())
+        if is_err {
+            Err(anyhow!("Copying failed for at least one target!"))
+        } else {
+            Ok(())
+        }
     }
 
     fn copy(
@@ -145,23 +151,8 @@ impl CopyCmd {
             )?
         };
 
-        let mut table =
-            table_with_titles(["ID", "Time", "Host", "Label", "Tags", "Paths", "Status"]);
-        for CopySnapshot { relevant, sn } in &snaps {
-            let tags = sn.tags.formatln();
-            let paths = sn.paths.formatln();
-            let time = config.global.format_time(&sn.time).to_string();
-            _ = table.add_row([
-                &sn.id.to_string(),
-                &time,
-                &sn.hostname,
-                &sn.label,
-                &tags,
-                &paths,
-                &(if *relevant { "to copy" } else { "existing" }).to_string(),
-            ]);
-        }
-        println!("{table}");
+        let output = output_copy(&snaps)?;
+        println!("{output}");
 
         let count = snaps.iter().filter(|sn| sn.relevant).count();
         if count > 0 {

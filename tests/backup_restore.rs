@@ -174,6 +174,125 @@ fn test_backup_records_cli_version_in_snapshot() -> TestResult<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn unreadable_backup_source() -> TestResult<Option<(TempDir, std::path::PathBuf)>> {
+    use std::fs::{self, File, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let src = tempdir()?;
+    fs::write(src.path().join("ok.txt"), "ok")?;
+    let secret = src.path().join("secret.txt");
+    fs::write(&secret, "secret")?;
+    fs::set_permissions(&secret, Permissions::from_mode(0o000))?;
+
+    if File::open(&secret).is_ok() {
+        fs::set_permissions(&secret, Permissions::from_mode(0o644))?;
+        return Ok(None);
+    }
+
+    Ok(Some((src, secret)))
+}
+
+#[cfg(unix)]
+#[test]
+fn test_backup_unreadable_file_exits_3() -> TestResult<()> {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir = setup()?;
+    let Some((src, secret)) = unreadable_backup_source()? else {
+        return Ok(());
+    };
+
+    let result = rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(src.path())
+        .output()?;
+
+    // Restore permissions so TempDir cleanup succeeds
+    fs::set_permissions(&secret, Permissions::from_mode(0o644))?;
+
+    assert_eq!(
+        result.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("at least one source file could not be read"),
+        "stderr: {stderr}"
+    );
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_backup_unreadable_file_json_exit_error() -> TestResult<()> {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir = setup()?;
+    let Some((src, secret)) = unreadable_backup_source()? else {
+        return Ok(());
+    };
+
+    let password = "test";
+    let repo_dir = temp_dir.path().join("repo");
+    let result = Command::new(env!("CARGO_BIN_EXE_rustic"))
+        .arg("-r")
+        .arg(&repo_dir)
+        .arg("--password")
+        .arg(password)
+        .arg("--json-progress")
+        .arg("backup")
+        .arg(src.path())
+        .output()?;
+
+    fs::set_permissions(&secret, Permissions::from_mode(0o644))?;
+
+    assert_eq!(
+        result.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let json_msgs: Vec<serde_json::Value> = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+
+    assert!(
+        json_msgs.iter().any(|v| v["message_type"] == "error"),
+        "expected JSON error message in stderr: {stderr}"
+    );
+    let exit_error = json_msgs
+        .iter()
+        .find(|v| v["message_type"] == "exit_error")
+        .expect("expected JSON exit_error in stderr");
+    assert_eq!(exit_error["code"], 3);
+    assert!(
+        exit_error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("at least one source file could not be read"))
+    );
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stdout_msgs: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert!(
+        stdout_msgs.iter().any(|v| v["message_type"] == "summary"),
+        "expected JSON summary on stdout: {stdout}"
+    );
+
+    Ok(())
+}
+
 #[test]
 fn test_backup_and_restore_passes() -> TestResult<()> {
     let temp_dir = setup()?;
@@ -258,6 +377,86 @@ fn test_ls_json_long_has_metadata() -> TestResult<()> {
         assert!(file["mtime"].is_string());
         assert!(file["size"].is_u64());
     }
+
+    Ok(())
+}
+
+#[test]
+fn test_copy_to_failing_target_fails() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let backup = src_snapshot()?.into_path();
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(backup.path())
+        .assert()
+        .success();
+
+    // a target profile whose repository doesn't exist
+    let target = temp_dir.path().join("target");
+    std::fs::write(
+        target.with_extension("toml"),
+        format!(
+            "[repository]\nrepository = {:?}\npassword = \"test\"\n",
+            temp_dir.path().join("nowhere")
+        ),
+    )?;
+
+    rustic_runner(&temp_dir)?
+        .arg("copy")
+        .arg("--target")
+        .arg(&target)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("error copying to target"));
+
+    Ok(())
+}
+
+#[test]
+fn test_snapshots_table_is_ordered_by_time() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = temp_dir.path().join("source");
+    std::fs::create_dir(&source)?;
+
+    // Each snapshot has different content, so each one has its own tree.
+    for i in 0..8 {
+        std::fs::write(source.join("file.txt"), format!("content {i}"))?;
+        rustic_runner(&temp_dir)?
+            .arg("backup")
+            .arg(&source)
+            .assert()
+            .success();
+    }
+
+    let json_output = rustic_runner(&temp_dir)?
+        .args(["snapshots", "--json"])
+        .output()?;
+    assert!(json_output.status.success());
+    let snapshots: serde_json::Value = serde_json::from_slice(&json_output.stdout)?;
+    let expected: Vec<String> = snapshots[0]["snapshots"]
+        .as_array()
+        .expect("snapshots are a list")
+        .iter()
+        .map(|sn| sn["id"].as_str().expect("id is a string")[..8].to_string())
+        .collect();
+    assert_eq!(expected.len(), 8);
+
+    let table_output = rustic_runner(&temp_dir)?.arg("snapshots").output()?;
+    assert!(table_output.status.success());
+    let stdout = String::from_utf8(table_output.stdout)?;
+    let listed: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("| "))
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|id| expected.iter().any(|e| e == id))
+        .map(str::to_string)
+        .collect();
+
+    assert_eq!(
+        listed, expected,
+        "the snapshots table is not ordered by time: {stdout}"
+    );
 
     Ok(())
 }

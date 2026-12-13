@@ -1,6 +1,6 @@
 [package]
 name = "rustic-rs"
-version = "0.11.4"
+version = "0.12.0"
 authors = ["the rustic-rs team"]
 categories = ["command-line-utilities"]
 documentation = "https://docs.rs/rustic-rs"
@@ -62,8 +62,8 @@ rustdoc-args = ["--document-private-items", "--generate-link-to-definition"]
 
 [dependencies]
 abscissa_core = { version = "0.9.0", default-features = false, features = ["application"] }
-rustic_backend = { git = "https://github.com/rustic-rs/rustic_core", features = ["cli"] }
-rustic_core = { git = "https://github.com/rustic-rs/rustic_core", features = ["cli"] }
+rustic_backend = { version = "0.8.0", features = ["cli"] }
+rustic_core = { version = "0.14.0", features = ["cli"] }
 
 # allocators
 jemallocator-global = { version = "0.3.2", optional = true }
@@ -71,7 +71,7 @@ mimalloc = { version = "0.1.48", default-features = false, optional = true }
 
 # webdav
 axum = { version = "0.8.8", optional = true }
-dav-server = { version = "0.11.0", default-features = false, optional = true }
+dav-server = { version = "0.12.0", default-features = false, optional = true }
 tokio = { version = "1", optional = true }
 
 # tui
@@ -128,9 +128,12 @@ toml = "1.0.3"
 zip = { version = "9.4.2", default-features = false, features = ["deflate", "jiff-02"] }
 
 # filtering
+include_dir = "0.7.4"
 jaq-core = { version = "2.0.0", optional = true }
 jaq-json = { version = "1.0.0", features = ["serde_json"], optional = true }
 jaq-std = { version = "2.0.0", optional = true }
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "serde", "std_collections", "multi_template", "macros", "debug"] }
+minijinja-contrib = { version = "3.1.0", default-features = false }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"], optional = true }
 opentelemetry-otlp = { version = "0.33.1", features = ["metrics"], optional = true }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["metrics"], optional = true }

@@ -34,7 +34,11 @@ pub(crate) enum Alignment {
 /// Alignment of columns is set in the header using '<' and '>' , e.g. "| left | left <|> center <|> right |"
 fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = Vec<&str>>) {
     let re = Regex::new(r"(?m)^[ \t]*---[ \t]*\r?\n").unwrap();
-    let rows: Vec<_> = re.split(value).filter(|line| !line.is_empty()).collect();
+    let rows: Vec<_> = re
+        .split(value)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
     let mut rows = rows
         .into_iter()
         .map(|line| line.trim().trim_matches('|').split('|').map(str::trim));

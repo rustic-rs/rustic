@@ -9,6 +9,8 @@ use minijinja::{
     AutoEscape, Environment, UndefinedBehavior, Value, context, path_loader, syntax::SyntaxConfig,
     value::Serde,
 };
+use regex_lite::Regex;
+
 use rustic_core::{
     CopySnapshot, ForgetGroups, Group,
     repofile::{KeyFile, KeyId, RusticTime, SnapshotFile},
@@ -19,7 +21,7 @@ use crate::{
     commands::{repoinfo::RepoInfos, snapshots::SnapshotCmd},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Alignment {
     Left,
     Right,
@@ -27,15 +29,19 @@ pub(crate) enum Alignment {
 }
 
 /// helper func for parsing a table from a string
-/// rows are strictly separated by "---\n", prependended by whitespaces, first row is taken as header
+/// rows are separated by a line containing "---", first row is taken as header
 /// columns are separated by |
 /// Alignment of columns is set in the header using '<' and '>' , e.g. "| left | left <|> center <|> right |"
 fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = Vec<&str>>) {
-    let mut rows = value
-        .split("---\n")
+    let re = Regex::new(r"(?m)^[ \t]*---[ \t]*\r?\n").unwrap();
+    let rows: Vec<_> = re
+        .split(value)
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(|line| line.trim_matches('|').split('|').map(str::trim));
+        .collect();
+    let mut rows = rows
+        .into_iter()
+        .map(|line| line.trim().trim_matches('|').split('|').map(str::trim));
 
     // parse header and extract alignment
     let mut headers = Vec::new();
@@ -54,7 +60,7 @@ fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = 
                 // "Title" -> left-aligned (default)
                 _ => (raw, Alignment::Left),
             };
-            headers.push(title);
+            headers.push(title.trim());
             alignments.push(align);
         }
     }
@@ -230,4 +236,33 @@ pub fn tui_snapshot_diff_details(
         process_row(row);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Alignment, parse_table};
+
+    #[test]
+    fn parse_table_accepts_lf_and_crlf() {
+        for newline in ["\n", "\r\n"] {
+            let input = [
+                "|>Name |> Value<|",
+                "  ---",
+                "one | 1",
+                "---  ",
+                "two | 2",
+                "",
+            ]
+            .join(newline);
+
+            let (headers, alignments, rows) = parse_table(&input);
+
+            assert_eq!(headers, ["Name", "Value"]);
+            assert_eq!(alignments, [Alignment::Right, Alignment::Center]);
+            assert_eq!(
+                rows.collect::<Vec<_>>(),
+                [vec!["one", "1"], vec!["two", "2"]]
+            );
+        }
+    }
 }

@@ -16,6 +16,7 @@ use dav_server::{
     },
 };
 use futures::FutureExt;
+use jiff::Timestamp;
 use rustic_core::{
     repofile::Node,
     vfs::{FilePolicy, OpenFile, Vfs},
@@ -335,6 +336,12 @@ impl DavFile for DavFsFile {
 #[derive(Clone, Debug)]
 struct DavFsMetaData(Node);
 
+fn timestamp_to_systemtime(time: Option<Timestamp>) -> FsResult<SystemTime> {
+    Ok(time.map_or_else(now, |time| {
+        time.try_into().unwrap_or(SystemTime::UNIX_EPOCH)
+    }))
+}
+
 impl DavMetaData for DavFsMetaData {
     fn len(&self) -> u64 {
         self.0.meta.size
@@ -343,14 +350,14 @@ impl DavMetaData for DavFsMetaData {
         Ok(now())
     }
     fn modified(&self) -> FsResult<SystemTime> {
-        Ok(self.0.meta.mtime.map_or_else(now, SystemTime::from))
+        timestamp_to_systemtime(self.0.meta.mtime)
     }
     fn accessed(&self) -> FsResult<SystemTime> {
-        Ok(self.0.meta.atime.map_or_else(now, SystemTime::from))
+        timestamp_to_systemtime(self.0.meta.atime)
     }
 
     fn status_changed(&self) -> FsResult<SystemTime> {
-        Ok(self.0.meta.ctime.map_or_else(now, SystemTime::from))
+        timestamp_to_systemtime(self.0.meta.ctime)
     }
 
     fn is_dir(&self) -> bool {

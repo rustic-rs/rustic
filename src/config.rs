@@ -20,7 +20,7 @@ use clap::{Parser, ValueHint};
 use conflate::Merge;
 use directories::ProjectDirs;
 use itertools::Itertools;
-use jiff::{Timestamp, Zoned, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use log::Level;
 use reqwest::Url;
 use rustic_core::{ConfigOptions, SnapshotGroupCriterion};
@@ -312,11 +312,11 @@ impl GlobalOptions {
     }
 
     pub fn format_timestamp(&self, timestamp: Timestamp) -> String {
-        self.format_time(&timestamp.to_zoned(TimeZone::UTC))
+        self.format_time(&timestamp.to_zoned_datetime(TimeZone::UTC))
             .to_string()
     }
 
-    pub fn format_time(&self, time: &Zoned) -> impl Display {
+    pub fn format_time(&self, time: &ZonedDateTime) -> impl Display {
         if self.show_time_offset {
             time.strftime("%Y-%m-%d %H:%M:%S%z")
         } else {

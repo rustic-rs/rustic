@@ -8,6 +8,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use jiff::Timestamp;
 use rustic_core::{
     repofile::{Node, NodeType},
     vfs::{FilePolicy, OpenFile, Vfs},
@@ -83,17 +84,22 @@ fn node_to_linktarget(node: &Node) -> Option<&OsStr> {
 }
 
 fn node_to_file_attr(node: &Node, now: SystemTime) -> FileAttr {
+    let timestamp_to_systemtime = |time: Option<Timestamp>| {
+        time.map_or(now, |time| {
+            time.try_into().unwrap_or(SystemTime::UNIX_EPOCH)
+        })
+    };
     FileAttr {
         // Size in bytes
         size: node.meta.size,
         // Size in blocks
         blocks: 0,
         // Time of last access
-        atime: node.meta.atime.map(SystemTime::from).unwrap_or(now),
+        atime: timestamp_to_systemtime(node.meta.atime),
         // Time of last modification
-        mtime: node.meta.mtime.map(SystemTime::from).unwrap_or(now),
+        mtime: timestamp_to_systemtime(node.meta.mtime),
         // Time of last metadata change
-        ctime: node.meta.ctime.map(SystemTime::from).unwrap_or(now),
+        ctime: timestamp_to_systemtime(node.meta.ctime),
         // Time of creation (macOS only)
         crtime: now,
         // Kind of file (directory, file, pipe, etc.)

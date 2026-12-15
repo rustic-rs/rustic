@@ -71,11 +71,11 @@ parsing. Use `env("NAME")` to read a Unicode environment variable, or
 `repository = "{{ env('MY_REPOSITORY', '/tmp/repo') }}"`. An unset variable
 without a default, a non-Unicode value, undefined template variables, and
 template errors cause configuration loading to fail. An empty environment
-variable is considered set and does not use the default.
-Ordinary `.toml` files are not rendered. The separate `profile-substitute-env`
-option substitutes environment variables before template rendering and TOML
-parsing; as with other profile options, it applies to subsequently loaded
-profiles, not the file that sets it.
+variable is considered set and does not use the default. Ordinary `.toml` files
+are not rendered. The separate `profile-substitute-env` option substitutes
+environment variables before template rendering and TOML parsing; as with other
+profile options, it applies to subsequently loaded profiles, not the file that
+sets it.
 
 Examples for different configuration files can be found here in the
 [/config/](/config) directory.

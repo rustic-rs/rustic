@@ -151,7 +151,7 @@ impl RusticConfig {
             merge_logs.push((Level::Info, format!("using config {}", path.display())));
             let config_content = std::fs::read_to_string(AbsPathBuf::canonicalize(path)?)?;
             let config_content = if self.global.profile_substitute_env {
-                subst::substitute(&config_content, &subst::Env).map_err(|e| {
+                substitute_env(&config_content, &subst::Env).map_err(|e| {
                     abscissa_core::error::context::Context::new(
                         FrameworkErrorKind::ParseError,
                         Some(Box::new(e)),
@@ -291,6 +291,35 @@ pub struct GlobalOptions {
     pub show_time_offset: bool,
 }
 
+/// Substitute variables in the content of a profile.
+///
+/// Only `\$`, `\{`, `\}` and `\:` are treated as escape sequences. Any other backslash
+/// (e.g. in the Windows path `'C:\Data\'` or in the TOML escape `"\\"`) is kept as is,
+/// so the result is still the TOML text the user wrote.
+fn substitute_env<'a, M>(content: &str, variables: &'a M) -> Result<String, subst::Error>
+where
+    M: subst::VariableMap<'a> + ?Sized,
+    M::Value: AsRef<str>,
+{
+    let mut escaped = String::with_capacity(content.len());
+    let mut chars = content.chars().peekable();
+    while let Some(c) = chars.next() {
+        escaped.push(c);
+        if c == '\\' {
+            match chars.peek() {
+                Some('$' | '{' | '}' | ':') => escaped.push(chars.next().unwrap()),
+                Some('\\') => {
+                    // an escaped backslash stays a pair of backslashes (e.g. TOML `"\\"`)
+                    escaped.push_str("\\\\\\");
+                    _ = chars.next();
+                }
+                _ => escaped.push('\\'),
+            }
+        }
+    }
+    subst::substitute(&escaped, variables)
+}
+
 pub fn parse_labels(s: &str) -> Result<BTreeMap<String, String>> {
     s.split(',')
         .filter_map(|s| {
@@ -396,6 +425,28 @@ fn get_global_config_path() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use insta::{assert_debug_snapshot, assert_snapshot};
+    use std::collections::HashMap;
+
+    #[test]
+    fn test_substitute_env_keeps_backslashes() {
+        let vars = HashMap::from([("REPO_ROOT", "destination")]);
+        let content = "repository = \"${REPO_ROOT}/repo/\"\nsources = ['C:\\Data\\']\nother = \"C:\\\\Data\"\n";
+        let result = substitute_env(content, &vars).unwrap();
+        assert_eq!(
+            result,
+            "repository = \"destination/repo/\"\nsources = ['C:\\Data\\']\nother = \"C:\\\\Data\"\n"
+        );
+        let _ = toml::from_str::<toml::Table>(&result).unwrap();
+    }
+
+    #[test]
+    fn test_substitute_env_dollar_escape_and_defaults() {
+        let vars = HashMap::from([("A", "x")]);
+        assert_eq!(
+            substitute_env("p = 'a\\$A ${A} ${B:d\\}e}'", &vars).unwrap(),
+            "p = 'a$A x d}e'"
+        );
+    }
 
     #[test]
     fn test_default_config_passes() {

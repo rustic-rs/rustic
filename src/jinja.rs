@@ -1,4 +1,6 @@
-use abscissa_core::Application;
+use std::collections::BTreeMap;
+
+use abscissa_core::{Application, FrameworkError, FrameworkErrorKind};
 use anyhow::Result;
 use comfy_table::{
     Attribute, Cell, CellAlignment, ContentArrangement, Table, presets::ASCII_MARKDOWN,
@@ -111,6 +113,42 @@ fn durationformat(duration: f64) -> String {
 }
 
 static DEFAULT_TEMPLATES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/jinja2_templates");
+
+pub(crate) fn render_profile(
+    source: String,
+    substitute_env: bool,
+    template: bool,
+) -> Result<String, FrameworkError> {
+    let source = if substitute_env {
+        subst::substitute(&source, &subst::Env).map_err(|e| {
+            abscissa_core::error::context::Context::new(
+                FrameworkErrorKind::ParseError,
+                Some(Box::new(e)),
+            )
+        })?
+    } else {
+        source
+    };
+    if !template {
+        return Ok(source);
+    }
+
+    let mut env = Environment::new();
+    env.set_auto_escape_callback(|_| AutoEscape::None);
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    minijinja_contrib::add_to_environment(&mut env);
+    let variables: BTreeMap<_, _> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    env.render_str(&source, context!(env => variables))
+        .map_err(|e| {
+            abscissa_core::error::context::Context::new(
+                FrameworkErrorKind::ParseError,
+                Some(Box::new(e)),
+            )
+            .into()
+        })
+}
 
 fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {
     let config = RUSTIC_APP.config();

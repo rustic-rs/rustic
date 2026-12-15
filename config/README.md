@@ -59,9 +59,20 @@ options. Therefore `commandline arguments` have the highest precedence.
 Configuration files can be placed in the user's local config directory, e.g.
 `~/.config/rustic/` or in the global config dir, e.g. `/etc/rustic/`. You can
 use different config files, e.g. `myconfig.toml` and use the `-P` option to
-specify the profile name, e.g. `rustic -P myconfig`. env variables can be
-substituted in config files using the `profile-substitute-env` option. This
-allows extra customization possibilities.
+specify the profile name, e.g. `rustic -P myconfig`. The current directory is
+also searched, after the user and global config directories. For each directory,
+rustic looks for `myconfig.toml` first, then `myconfig.toml.jj2`. Specify either
+suffix explicitly to select only that file type. These rules also apply to
+profiles referenced through `use-profiles`.
+
+Files ending in `.toml.jj2` are rendered as MiniJinja templates before TOML
+parsing. The `env` mapping contains the process's Unicode environment variables;
+for example, `repository = "{{ env.MY_REPOSITORY }}"` uses `MY_REPOSITORY`.
+Undefined variables and template errors cause configuration loading to fail.
+Ordinary `.toml` files are not rendered. The separate `profile-substitute-env`
+option substitutes environment variables before template rendering and TOML
+parsing; as with other profile options, it applies to subsequently loaded
+profiles, not the file that sets it.
 
 Examples for different configuration files can be found here in the
 [/config/](/config) directory.

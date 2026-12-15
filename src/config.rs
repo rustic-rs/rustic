@@ -38,6 +38,7 @@ use crate::{
     commands::{backup::BackupCmd, copy::CopyCmd, forget::ForgetOptions},
     config::{hooks::Hooks, logging::LoggingOptions, progress_options::ProgressOptions},
     filtering::SnapshotFilter,
+    jinja::render_profile,
     repository::AllRepositoryOptions,
 };
 
@@ -129,44 +130,43 @@ impl RusticConfig {
     fn merge_profile_chain(
         &mut self,
         profile: &str,
-        merging: &mut Vec<String>,
+        merging: &mut Vec<PathBuf>,
         merge_logs: &mut Vec<(Level, String)>,
         level_missing: Level,
     ) -> Result<(), FrameworkError> {
-        let name = profile.strip_suffix(".toml").unwrap_or(profile);
-        if merging.iter().any(|p| p == name) {
-            let chain = merging
-                .iter()
-                .map(String::as_str)
-                .chain([name])
-                .join(" -> ");
-            return Err(FrameworkErrorKind::ConfigError
-                .context(format!("profile `{name}` uses itself: {chain}"))
-                .into());
-        }
-        let profile_filename = name.to_string() + ".toml";
-        let paths = get_config_paths(&profile_filename);
+        let filenames = if profile.ends_with(".toml") || profile.ends_with(".toml.jj2") {
+            vec![profile.to_owned()]
+        } else {
+            vec![format!("{profile}.toml"), format!("{profile}.toml.jj2")]
+        };
+        let paths = get_config_paths(&filenames);
 
         if let Some(path) = paths.iter().find(|path| path.exists()) {
+            let canonical_path = std::fs::canonicalize(path)?;
+            if merging.contains(&canonical_path) {
+                let chain = merging
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .chain([canonical_path.display().to_string()])
+                    .join(" -> ");
+                return Err(FrameworkErrorKind::ConfigError
+                    .context(format!("profile `{profile}` uses itself: {chain}"))
+                    .into());
+            }
             merge_logs.push((Level::Info, format!("using config {}", path.display())));
             let config_content = std::fs::read_to_string(AbsPathBuf::canonicalize(path)?)?;
-            let config_content = if self.global.profile_substitute_env {
-                subst::substitute(&config_content, &subst::Env).map_err(|e| {
-                    abscissa_core::error::context::Context::new(
-                        FrameworkErrorKind::ParseError,
-                        Some(Box::new(e)),
-                    )
-                })?
-            } else {
-                config_content
-            };
+            let config_content = render_profile(
+                config_content,
+                self.global.profile_substitute_env,
+                path.to_string_lossy().ends_with(".toml.jj2"),
+            )?;
             let mut config = Self::load_toml(config_content)?;
             // sanity check
             if config.global.profile_substitute_env && config.global.use_profiles.is_empty() {
                 merge_logs.push((Level::Warn, "Option `profile-substitute-env` is given without any profiles to load! Note that this option does NOT apply to the file where it is specified!".to_string()));
             }
             // if "use_profile" is defined in config file, merge the referenced profiles first
-            merging.push(name.to_owned());
+            merging.push(canonical_path);
             for profile in &config.global.use_profiles.clone() {
                 config.merge_profile_chain(profile, merging, merge_logs, Level::Warn)?;
             }
@@ -195,7 +195,7 @@ pub struct GlobalOptions {
     #[merge(strategy=conflate::bool::overwrite_false)]
     pub profile_substitute_env: bool,
 
-    /// Config profile to use. This parses the file `<PROFILE>.toml` in the config directory.
+    /// Config profile to use. Searches for `<PROFILE>.toml` or `<PROFILE>.toml.jj2`.
     /// [default: "rustic"]
     #[clap(
         short = 'P',
@@ -334,12 +334,12 @@ impl GlobalOptions {
 ///
 /// # Arguments
 ///
-/// * `filename` - name of the config file
+/// * `filenames` - candidate config file names, in order of preference
 ///
 /// # Returns
 ///
 /// A vector of [`PathBuf`]s to the config files
-fn get_config_paths(filename: &str) -> Vec<PathBuf> {
+fn get_config_paths(filenames: &[String]) -> Vec<PathBuf> {
     [
         ProjectDirs::from("", "", "rustic")
             .map(|project_dirs| project_dirs.config_dir().to_path_buf()),
@@ -347,12 +347,8 @@ fn get_config_paths(filename: &str) -> Vec<PathBuf> {
         Some(PathBuf::from(".")),
     ]
     .into_iter()
-    .filter_map(|path| {
-        path.map(|mut p| {
-            p.push(filename);
-            p
-        })
-    })
+    .flatten()
+    .flat_map(|dir| filenames.iter().map(move |filename| dir.join(filename)))
     .collect()
 }
 

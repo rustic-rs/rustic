@@ -66,9 +66,12 @@ suffix explicitly to select only that file type. These rules also apply to
 profiles referenced through `use-profiles`.
 
 Files ending in `.toml.jj2` are rendered as MiniJinja templates before TOML
-parsing. The `env` mapping contains the process's Unicode environment variables;
-for example, `repository = "{{ env.MY_REPOSITORY }}"` uses `MY_REPOSITORY`.
-Undefined variables and template errors cause configuration loading to fail.
+parsing. Use `env("NAME")` to read a Unicode environment variable, or
+`env("NAME", "default")` to provide a default when it is not set. For example,
+`repository = "{{ env('MY_REPOSITORY', '/tmp/repo') }}"`. An unset variable
+without a default, a non-Unicode value, undefined template variables, and
+template errors cause configuration loading to fail. An empty environment
+variable is considered set and does not use the default.
 Ordinary `.toml` files are not rendered. The separate `profile-substitute-env`
 option substitutes environment variables before template rendering and TOML
 parsing; as with other profile options, it applies to subsequently loaded

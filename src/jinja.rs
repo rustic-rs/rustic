@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use abscissa_core::{Application, FrameworkError, FrameworkErrorKind};
 use anyhow::Result;
 use comfy_table::{
@@ -137,17 +135,31 @@ pub(crate) fn render_profile(
     env.set_auto_escape_callback(|_| AutoEscape::None);
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     minijinja_contrib::add_to_environment(&mut env);
-    let variables: BTreeMap<_, _> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
-    env.render_str(&source, context!(env => variables))
-        .map_err(|e| {
-            abscissa_core::error::context::Context::new(
-                FrameworkErrorKind::ParseError,
-                Some(Box::new(e)),
-            )
-            .into()
-        })
+    env.add_function(
+        "env",
+        |name: &str, default: Option<String>| -> Result<String, minijinja::Error> {
+            match std::env::var(name) {
+                Ok(value) => Ok(value),
+                Err(std::env::VarError::NotPresent) => default.ok_or_else(|| {
+                    minijinja::Error::new(
+                        minijinja::ErrorKind::InvalidOperation,
+                        format!("environment variable `{name}` is not set"),
+                    )
+                }),
+                Err(std::env::VarError::NotUnicode(_)) => Err(minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    format!("environment variable `{name}` is not valid Unicode"),
+                )),
+            }
+        },
+    );
+    env.render_str(&source, context!()).map_err(|e| {
+        abscissa_core::error::context::Context::new(
+            FrameworkErrorKind::ParseError,
+            Some(Box::new(e)),
+        )
+        .into()
+    })
 }
 
 fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {

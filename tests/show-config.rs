@@ -72,7 +72,7 @@ fn test_template_profile_selection_and_rendering() -> TestResult<()> {
     std::fs::write(&toml, "[repository]\nrepository = '{{ 1 + 1 }}'\n")?;
     std::fs::write(
         &template,
-        "[repository]\nrepository = '{{ env.PROFILE_TEST_REPO }}-{{ 1 + 1 }}'\n",
+        "[repository]\nrepository = \"{{ env('PROFILE_TEST_REPO') }}-{{ 1 + 1 }}\"\n",
     )?;
 
     for (profile, expected) in [
@@ -112,6 +112,46 @@ fn test_template_profile_selection_and_rendering() -> TestResult<()> {
         config["repository"]["repository"].as_str(),
         Some("example-2")
     );
+    Ok(())
+}
+
+#[test]
+fn test_template_env_function_defaults() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let template = dir.path().join("env.toml.jj2");
+    let run = |value: Option<&str>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_rustic"));
+        command.arg("-P").arg(&template).arg("show-config");
+        if let Some(value) = value {
+            command.env("PROFILE_TEST_VALUE", value);
+        } else {
+            command.env_remove("PROFILE_TEST_VALUE");
+        }
+        command.output()
+    };
+
+    std::fs::write(
+        &template,
+        "[repository]\nrepository = \"{{ env('PROFILE_TEST_VALUE', 'fallback') }}\"\n",
+    )?;
+    for (value, expected) in [(Some("value"), "value"), (Some(""), ""), (None, "fallback")] {
+        let output = run(value)?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let config: toml::Value = toml::from_str(std::str::from_utf8(&output.stdout)?)?;
+        assert_eq!(config["repository"]["repository"].as_str(), Some(expected));
+    }
+
+    std::fs::write(
+        &template,
+        "[repository]\nrepository = \"{{ env('PROFILE_TEST_VALUE') }}\"\n",
+    )?;
+    let output = run(None)?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PROFILE_TEST_VALUE"));
     Ok(())
 }
 

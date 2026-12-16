@@ -1,4 +1,4 @@
-use abscissa_core::Application;
+use abscissa_core::{Application, FrameworkError, FrameworkErrorKind};
 use anyhow::Result;
 use comfy_table::{
     Attribute, Cell, CellAlignment, ContentArrangement, Table, presets::ASCII_MARKDOWN,
@@ -111,6 +111,56 @@ fn durationformat(duration: f64) -> String {
 }
 
 static DEFAULT_TEMPLATES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/jinja2_templates");
+
+pub(crate) fn render_profile(
+    source: String,
+    substitute_env: bool,
+    template: bool,
+) -> Result<String, FrameworkError> {
+    let source = if substitute_env {
+        subst::substitute(&source, &subst::Env).map_err(|e| {
+            abscissa_core::error::context::Context::new(
+                FrameworkErrorKind::ParseError,
+                Some(Box::new(e)),
+            )
+        })?
+    } else {
+        source
+    };
+    if !template {
+        return Ok(source);
+    }
+
+    let mut env = Environment::new();
+    env.set_auto_escape_callback(|_| AutoEscape::None);
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    minijinja_contrib::add_to_environment(&mut env);
+    env.add_function(
+        "env",
+        |name: &str, default: Option<String>| -> Result<String, minijinja::Error> {
+            match std::env::var(name) {
+                Ok(value) => Ok(value),
+                Err(std::env::VarError::NotPresent) => default.ok_or_else(|| {
+                    minijinja::Error::new(
+                        minijinja::ErrorKind::InvalidOperation,
+                        format!("environment variable `{name}` is not set"),
+                    )
+                }),
+                Err(std::env::VarError::NotUnicode(_)) => Err(minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    format!("environment variable `{name}` is not valid Unicode"),
+                )),
+            }
+        },
+    );
+    env.render_str(&source, context!()).map_err(|e| {
+        abscissa_core::error::context::Context::new(
+            FrameworkErrorKind::ParseError,
+            Some(Box::new(e)),
+        )
+        .into()
+    })
+}
 
 fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {
     let config = RUSTIC_APP.config();

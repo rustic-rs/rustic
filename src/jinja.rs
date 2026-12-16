@@ -112,21 +112,7 @@ fn durationformat(duration: f64) -> String {
 
 static DEFAULT_TEMPLATES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/jinja2_templates");
 
-pub(crate) fn render_profile(
-    source: String,
-    substitute_env: bool,
-    template: bool,
-) -> Result<String, FrameworkError> {
-    let source = if substitute_env {
-        subst::substitute(&source, &subst::Env).map_err(|e| {
-            abscissa_core::error::context::Context::new(
-                FrameworkErrorKind::ParseError,
-                Some(Box::new(e)),
-            )
-        })?
-    } else {
-        source
-    };
+pub(crate) fn render_profile(source: String, template: bool) -> Result<String, FrameworkError> {
     if !template {
         return Ok(source);
     }

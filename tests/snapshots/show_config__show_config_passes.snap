@@ -3,7 +3,6 @@ source: tests/show-config.rs
 expression: output
 ---
 [global]
-profile-substitute-env = false
 use-profiles = []
 dry-run = false
 dry-run-warmup = false

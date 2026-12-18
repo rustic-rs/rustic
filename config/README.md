@@ -72,10 +72,7 @@ parsing. Use `env("NAME")` to read a Unicode environment variable, or
 without a default, a non-Unicode value, undefined template variables, and
 template errors cause configuration loading to fail. An empty environment
 variable is considered set and does not use the default. Ordinary `.toml` files
-are not rendered. The separate `profile-substitute-env` option substitutes
-environment variables before template rendering and TOML parsing; as with other
-profile options, it applies to subsequently loaded profiles, not the file that
-sets it.
+are not rendered.
 
 Examples for different configuration files can be found here in the
 [/config/](/config) directory.
@@ -97,7 +94,6 @@ If you want to contribute your own configuration, please
 | Attribute              | Description                                                                                        | Default Value      | Example Value            | Environment Variable                             | CLI Option               |
 | ---------------------- | -------------------------------------------------------------------------------------------------- | ------------------ | ------------------------ | ------------------------------------------------ | ------------------------ |
 | use-profiles           | Array of profiles to use. Allows to recursively use other profiles.                                | Empty array        | ["2nd", "3rd"]           | RUSTIC_USE_PROFILE                               | --use-profile, -P        |
-| profile-substitute-env | Substitute env variables in profiles.                                                              | false              | true                     | RUSTIC_PROFILE_SUBSTITUTE_ENV                    | --profile-substitute-env |
 | dry-run                | If true, performs a dry run without making any changes.                                            | false              |                          | RUSTIC_DRY_RUN                                   | --dry-run, -n            |
 | log-level              | Logging level. Possible values: "off", "error", "warn", "info", "debug", "trace".                  | "info"             |                          | RUSTIC_LOG_LEVEL                                 | --log-level              |
 | log-level-logfile      | Logging level for log file. Possible values: "off", "error", "warn", "info", "debug", "trace".     | "info"             |                          | RUSTIC_LOG_LEVEL_LOGFILE                         | --log-level-logfile      |

@@ -157,14 +157,9 @@ impl RusticConfig {
             let config_content = std::fs::read_to_string(AbsPathBuf::canonicalize(path)?)?;
             let config_content = render_profile(
                 config_content,
-                self.global.profile_substitute_env,
                 path.to_string_lossy().ends_with(".toml.jj2"),
             )?;
             let mut config = Self::load_toml(config_content)?;
-            // sanity check
-            if config.global.profile_substitute_env && config.global.use_profiles.is_empty() {
-                merge_logs.push((Level::Warn, "Option `profile-substitute-env` is given without any profiles to load! Note that this option does NOT apply to the file where it is specified!".to_string()));
-            }
             // if "use_profile" is defined in config file, merge the referenced profiles first
             merging.push(canonical_path);
             for profile in &config.global.use_profiles.clone() {
@@ -190,11 +185,6 @@ impl RusticConfig {
 #[derive(Default, Debug, Parser, Clone, Deserialize, Serialize, Merge)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GlobalOptions {
-    /// Substitute environment variables in profiles
-    #[clap(long, global = true, env = "RUSTIC_PROFILE_SUBSTITUTE_ENV")]
-    #[merge(strategy=conflate::bool::overwrite_false)]
-    pub profile_substitute_env: bool,
-
     /// Config profile to use. Searches for `<PROFILE>.toml` or `<PROFILE>.toml.jj2`.
     /// [default: "rustic"]
     #[clap(

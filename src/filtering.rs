@@ -12,7 +12,7 @@ use std::{
 use anyhow::{anyhow, bail};
 use bytesize::ByteSize;
 use derive_more::derive::Display;
-use jiff::{Zoned, civil::Time, tz::TimeZone};
+use jiff::{ZonedDateTime, civil::Time, tz::TimeZone};
 use log::warn;
 use rustic_core::{
     StringList,
@@ -314,10 +314,10 @@ impl SnapshotFilter {
 }
 
 #[derive(Debug, Clone, Display)]
-struct AfterDate(Zoned);
+struct AfterDate(ZonedDateTime);
 
 impl AfterDate {
-    fn matches(&self, datetime: &Zoned) -> bool {
+    fn matches(&self, datetime: &ZonedDateTime) -> bool {
         &self.0 < datetime
     }
 }
@@ -330,10 +330,10 @@ impl FromStr for AfterDate {
 }
 
 #[derive(Debug, Clone, Display)]
-struct BeforeDate(Zoned);
+struct BeforeDate(ZonedDateTime);
 
 impl BeforeDate {
-    fn matches(&self, datetime: &Zoned) -> bool {
+    fn matches(&self, datetime: &ZonedDateTime) -> bool {
         datetime < self.0
     }
 }

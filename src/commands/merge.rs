@@ -8,7 +8,7 @@ use crate::{
 };
 use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::Result;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use log::info;
 
 use rustic_core::{SnapshotOptions, last_modified_node, repofile::SnapshotFile};
@@ -70,7 +70,7 @@ impl MergeCmd {
         info!("saved new snapshot as {}.", snap.id);
 
         if self.delete {
-            let now = Zoned::now();
+            let now = ZonedDateTime::now();
             // TODO: Maybe use this check in repo.delete_snapshots?
             let snap_ids: Vec<_> = snapshots
                 .iter()

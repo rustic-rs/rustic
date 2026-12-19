@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.12.1](https://github.com/rustic-rs/rustic/compare/v0.12.0...v0.12.1) - 2026-12-19
+
+### Added
+
+- Support MiniJinja configuration profiles ([#2028](https://github.com/rustic-rs/rustic/pull/2028))
+- Use minijinja for output templates ([#2006](https://github.com/rustic-rs/rustic/pull/2006))
+
+### Fixed
+
+- *(forget)* apply [forget] snapshot filter options ([#2016](https://github.com/rustic-rs/rustic/pull/2016))
+- *(config)* report profiles that use themselves instead of overflowing the stack ([#2015](https://github.com/rustic-rs/rustic/pull/2015))
+
+### Other
+
+- update jaq dependencies ([#2031](https://github.com/rustic-rs/rustic/pull/2031))
+- update rustic_core & fix security issues ([#2030](https://github.com/rustic-rs/rustic/pull/2030))
+- Install unzip for Windows build actions ([#2026](https://github.com/rustic-rs/rustic/pull/2026))
+
 ## [0.12.0](https://github.com/rustic-rs/rustic/compare/v0.11.4...v0.12.0) - 2026-11-17
 
 ### Added

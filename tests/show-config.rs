@@ -189,13 +189,10 @@ fn test_recursive_template_with_environment_substitution() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
     let parent = dir.path().join("parent.toml");
     let child = dir.path().join("child");
-    std::fs::write(
-        &parent,
-        format!("[global]\nprofile-substitute-env = true\nuse-profiles = [{child:?}]\n"),
-    )?;
+    std::fs::write(&parent, format!("[global]\nuse-profiles = [{child:?}]\n"))?;
     std::fs::write(
         dir.path().join("child.toml.jj2"),
-        "[repository]\nrepository = '${PROFILE_TEST_REPO}-{{ 1 + 1 }}'\n",
+        "[repository]\nrepository = \"{{ env('PROFILE_TEST_REPO') }}-{{ 1 + 1 }}\"\n",
     )?;
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustic"))
         .arg("-P")

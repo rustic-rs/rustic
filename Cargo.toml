@@ -139,7 +139,6 @@ opentelemetry-otlp = { version = "0.33.1", features = ["metrics"], optional = tr
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["metrics"], optional = true }
 regex-lite = "0.1.9"
 rhai = { version = "1", features = ["sync", "serde", "no_optimize", "no_module", "no_custom_syntax", "only_i64"], optional = true }
-subst = "0.3.8"
 
 [dev-dependencies]
 abscissa_core = { version = "0.9.0", default-features = false, features = ["testing"] }

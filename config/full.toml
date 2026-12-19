@@ -9,7 +9,6 @@
 # Global options: These options are used for all commands.
 [global]
 use-profiles = []
-profile-substitute-env = false
 dry-run = false
 template-path = "/my/template-path" # Default: not set
 log-level = "info" # any of "off", "error", "warn", "info", "debug", "trace"; default: "info"

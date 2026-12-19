@@ -29,7 +29,6 @@ use jaq_core::{
     Compiler, Ctx, Filter, Vars,
     data::JustLut,
     load::{Arena, File, Loader},
-    unwrap_valr,
 };
 #[cfg(feature = "jq")]
 use jaq_json::Val;

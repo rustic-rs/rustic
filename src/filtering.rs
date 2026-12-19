@@ -124,7 +124,12 @@ impl SnapshotJq {
         let input = serde_json::to_value(snap)?;
         let input = serde_json::from_value::<Val>(input)?;
         let ctx = Ctx::<JustLut<Val>>::new(&self.0.lut, Vars::new([]));
-let res = self.0.id.run((ctx, input)).map(|res| res.map_err(|err| anyhow!("{err:?}"))).next();
+        let res = self
+            .0
+            .id
+            .run((ctx, input))
+            .map(|res| res.map_err(|err| anyhow!("{err:?}")))
+            .next();
 
         match res {
             Some(Ok(Val::Bool(true))) => Ok(true),

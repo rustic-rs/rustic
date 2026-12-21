@@ -38,8 +38,6 @@ enum CatSubCmd {
     Masterkey,
     /// Display a key file (as stored, plain JSON)
     Key(IdOpt),
-    /// Display a lock file
-    Lock(IdOpt),
     /// Write a pack file to stdout (raw bytes)
     Pack(IdOpt),
     /// Write a blob (data or tree) to stdout
@@ -96,9 +94,6 @@ impl CatCmd {
             CatSubCmd::Key(opt) => config
                 .repository
                 .run_open(|repo| Ok(repo.cat_file_raw(FileType::Key, &opt.id)?))?,
-            CatSubCmd::Lock(opt) => config
-                .repository
-                .run_open(|repo| Ok(repo.cat_file(FileType::Lock, &opt.id)?))?,
             CatSubCmd::Pack(opt) => {
                 let data = config
                     .repository

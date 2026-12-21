@@ -94,7 +94,7 @@ impl RewriteCmd {
     fn inner_run_indexed(&self, repo: IndexedRepo) -> Result<()> {
         let snapshots = get_snapots_from_ids(&repo, &self.ids)?;
         let tree_opts = RewriteTreesOptions::default()
-            .all_trees(self.all_trees || self.snapshot_summary)
+            .all_trees(self.all_trees)
             .excludes(self.excludes.clone())
             .node_modification(self.node_modification.clone());
 

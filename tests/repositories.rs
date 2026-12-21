@@ -2,6 +2,7 @@ use anyhow::Result;
 use assert_cmd::Command;
 use flate2::read::GzDecoder;
 use rstest::{fixture, rstest};
+use rustic_core::repofile::SnapshotFile;
 use rustic_testing::TestResult;
 use std::{fs::File, path::Path};
 use tar::Archive;
@@ -145,6 +146,42 @@ fn test_restic_repo_with_rustic_passes(restic_repo: Result<TestSource>) -> TestR
             .stdout(predicates::str::contains("1 -"));
     }
 
+    Ok(())
+}
+
+#[rstest]
+fn test_rewrite_summary_keeps_restic_tree(restic_repo: Result<TestSource>) -> TestResult<()> {
+    let repo = restic_repo?.into_path();
+    let runner = || rustic_runner(repo.path(), "restic");
+    let latest = || -> TestResult<SnapshotFile> {
+        let output = runner()?
+            .args(["--group-by", "", "snapshots", "--json", "latest"])
+            .assert()
+            .success();
+        let mut snapshots: Vec<SnapshotFile> = serde_json::from_slice(&output.get_output().stdout)?;
+        Ok(snapshots.pop().expect("expected latest snapshot"))
+    };
+
+    let original = latest()?;
+    assert!(original.summary.is_none());
+
+    runner()?
+        .args(["rewrite", "-s", "--forget", "latest"])
+        .assert()
+        .success();
+    let rewritten = latest()?;
+    assert_ne!(rewritten.id, original.id);
+    assert_eq!(rewritten.tree, original.tree);
+    let summary = rewritten.summary.expect("expected rebuilt summary");
+    assert_eq!(summary.total_files_processed, 50);
+    assert_eq!(summary.backup_start, original.time);
+    assert_eq!(summary.backup_end, original.time);
+
+    runner()?
+        .args(["rewrite", "--snapshot-summary", "--forget", "latest"])
+        .assert()
+        .success();
+    assert_eq!(latest()?.id, rewritten.id);
     Ok(())
 }
 

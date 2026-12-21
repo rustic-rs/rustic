@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     Application, RUSTIC_APP,
-    commands::find_ids::{IdKind, find_ids},
+    commands::find_ids::{IdKind, find_ids, parse_object_id},
     repository::{IndexedRepo, get_global_grouped_snapshots, get_snapots_from_ids},
     status_err,
 };
@@ -24,6 +24,7 @@ use super::ls::print_node;
 
 /// `find` subcommand
 #[derive(clap::Parser, Command, Debug)]
+#[command(group(clap::ArgGroup::new("object_search").args(["blob", "tree", "pack"])))]
 pub(crate) struct FindCmd {
     /// pattern to find (can be specified multiple times)
     #[clap(long, value_name = "PATTERN", conflicts_with = "path")]
@@ -55,29 +56,30 @@ pub(crate) struct FindCmd {
     #[clap(long, long("numeric-uid-gid"))]
     numeric_id: bool,
 
-    /// Find where blobs with these ids (full or 8-digit short) are used, like `restic find --blob`.
-    /// Snapshots to search are given as positional ids after `--`.
-    #[clap(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["tree", "pack", "glob", "iglob", "path"])]
+    /// Find references to data blobs by ID or unique hexadecimal prefix
+    ///
+    /// Repeat this option or give a comma-separated list to search for multiple IDs.
+    #[clap(long, value_name = "ID", value_delimiter = ',', value_parser = parse_object_id, conflicts_with_all = ["glob", "iglob", "path"])]
     blob: Vec<String>,
 
-    /// Find where trees with these ids are used, like `restic find --tree`
-    #[clap(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["blob", "pack", "glob", "iglob", "path"])]
+    /// Find references to trees by ID or unique hexadecimal prefix
+    #[clap(long, value_name = "ID", value_delimiter = ',', value_parser = parse_object_id, conflicts_with_all = ["glob", "iglob", "path"])]
     tree: Vec<String>,
 
-    /// Find where the blobs stored in these packs are used, like `restic find --pack`
-    #[clap(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["blob", "tree", "glob", "iglob", "path"])]
+    /// Find references to objects in packs specified by ID or unique hexadecimal prefix
+    #[clap(long, value_name = "ID", value_delimiter = ',', value_parser = parse_object_id, conflicts_with_all = ["glob", "iglob", "path"])]
     pack: Vec<String>,
 
     /// With --blob, --tree or --pack: also show the pack each object is stored in
-    #[clap(long)]
+    #[clap(long, requires = "object_search", conflicts_with = "json")]
     show_pack_id: bool,
 
     /// With --blob, --tree or --pack: search snapshots from oldest to newest
-    #[clap(long)]
+    #[clap(long, requires = "object_search")]
     reverse: bool,
 
-    /// With --blob, --tree or --pack: output JSON like `restic find --json`
-    #[clap(long)]
+    /// With --blob, --tree or --pack: output matches as a JSON array
+    #[clap(long, requires = "object_search")]
     json: bool,
 }
 
@@ -103,7 +105,15 @@ impl FindCmd {
         ];
         if let Some((kind, ids)) = by_id.into_iter().find(|(_, ids)| !ids.is_empty()) {
             let snapshots = get_snapots_from_ids(&repo, &self.ids)?;
-            return find_ids(&repo, kind, ids, snapshots, self.reverse, self.show_pack_id, self.json);
+            return find_ids(
+                &repo,
+                kind,
+                ids,
+                snapshots,
+                self.reverse,
+                self.show_pack_id,
+                self.json,
+            );
         }
         let grouped = get_global_grouped_snapshots(&repo, &self.ids)?;
         for group in grouped.groups {

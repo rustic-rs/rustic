@@ -130,11 +130,7 @@ fn normalize(path: &Path, absolute: bool) -> io::Result<PathBuf> {
     if absolute {
         return path::absolute(path);
     }
-    Ok(if path == Path::new("-") {
-        PathBuf::from("./-")
-    } else {
-        path
-    })
+    Ok(path)
 }
 
 pub(crate) fn checked_paths(source: &PathList) -> (Vec<(PathBuf, bool)>, u64) {
@@ -180,7 +176,16 @@ impl ListedSources {
             if symlink {
                 roots.extend(paths.map(|(path, _)| ListedRoot::Symlink(path.clone())));
             } else {
-                let paths: Vec<_> = paths.map(|(path, _)| path).collect();
+                let paths: Vec<_> = paths
+                    .map(|(path, _)| {
+                        // The walker treats a bare dash as stdin.
+                        if path == Path::new("-") {
+                            Path::new("./-")
+                        } else {
+                            path.as_path()
+                        }
+                    })
+                    .collect();
                 roots.push(ListedRoot::Local(LocalSource::new(
                     opts.ignore_save_opts,
                     &opts.excludes,
@@ -218,7 +223,17 @@ impl ReadSource for ListedSources {
             .iter()
             .map(|root| -> Self::Iter {
                 match root {
-                    ListedRoot::Local(source) => Box::new(source.entries()),
+                    ListedRoot::Local(source) => Box::new(source.entries().map(|entry| {
+                        entry.map(|mut entry| {
+                            // Archive relative siblings under the same root after walking "./-".
+                            if let Ok(path) = entry.path.strip_prefix(".")
+                                && !path.as_os_str().is_empty()
+                            {
+                                entry.path = path.to_path_buf();
+                            }
+                            entry
+                        })
+                    })),
                     ListedRoot::Symlink(path) => {
                         let path = path.clone();
                         let save_opts = self.save_opts;

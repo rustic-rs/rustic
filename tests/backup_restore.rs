@@ -11,7 +11,7 @@
 use std::os::unix::fs::symlink;
 
 use dircmp::Comparison;
-use std::fs;
+use std::{fs, time::Duration};
 
 use tempfile::{TempDir, tempdir};
 
@@ -61,6 +61,7 @@ fn test_backup_literal_source_lists() -> TestResult<()> {
     fs::write(root.join("sources.raw"), b"raw,name\0")?;
 
     rustic_runner(&temp_dir)?
+        .timeout(Duration::from_secs(30))
         .current_dir(root)
         .args([
             "backup",
@@ -87,6 +88,7 @@ fn test_backup_literal_source_lists() -> TestResult<()> {
 
     // A one-entry list containing "-" is also a local file, not backup stdin.
     rustic_runner(&temp_dir)?
+        .timeout(Duration::from_secs(30))
         .current_dir(root)
         .args(["backup", "--files-from-raw", "-"])
         .write_stdin(b"-\0".as_slice())

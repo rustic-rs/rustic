@@ -58,6 +58,9 @@ impl RestoreCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
         let dry_run = config.global.dry_run;
+        if self.opts.verify && (dry_run || config.global.dry_run_warmup) {
+            anyhow::bail!("--verify requires an actual restore");
+        }
 
         let node =
             repo.node_from_snapshot_path(&self.snap, |sn| config.snapshot_filter.matches(sn))?;
@@ -73,8 +76,8 @@ impl RestoreCmd {
 
         let fs = restore_infos.stats.files;
         println!(
-            "Files:  {} to restore, {} unchanged, {} verified, {} to modify, {} additional, {} skipped",
-            fs.restore, fs.unchanged, fs.verified, fs.modify, fs.additional, fs.skipped
+            "Files:  {} to restore, {} unchanged, {} verified, {} to modify, {} additional",
+            fs.restore, fs.unchanged, fs.verified, fs.modify, fs.additional
         );
         let ds = restore_infos.stats.dirs;
         println!(
@@ -92,15 +95,20 @@ impl RestoreCmd {
                 bytes_size_to_string(restore_infos.matched_size)
             );
         }
-        if restore_infos.restore_size == 0 {
+        if fs.skipped > 0 || ds.skipped > 0 {
+            info!(
+                "left {} existing files and {} existing directories untouched.",
+                fs.skipped, ds.skipped
+            );
+        } else if restore_infos.restore_size == 0 {
             info!("all file contents are fine.");
         }
 
         if dry_run && config.global.dry_run_warmup {
             repo.warm_up(restore_infos.to_packs().into_iter())?;
         } else if !dry_run && !config.global.dry_run_warmup {
-            let skipped = restore_infos.skipped.clone();
             if self.opts.verify {
+                let skipped = restore_infos.skipped.clone();
                 // --verify needs the data blobs of the index after the restore
                 let ls = repo.ls(&node, &ls_opts)?;
                 repo.restore(restore_infos, &self.opts, ls, &dest)?;

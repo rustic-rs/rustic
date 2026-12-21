@@ -165,7 +165,7 @@ pub(crate) struct ListedSources {
 }
 
 enum ListedRoot {
-    Local(LocalSource),
+    Local(Box<LocalSource>),
     Symlink(PathBuf),
 }
 
@@ -186,12 +186,12 @@ impl ListedSources {
                         }
                     })
                     .collect();
-                roots.push(ListedRoot::Local(LocalSource::new(
+                roots.push(ListedRoot::Local(Box::new(LocalSource::new(
                     opts.ignore_save_opts,
                     &opts.excludes,
                     &opts.ignore_filter_opts,
                     &paths,
-                )?));
+                )?)));
             }
         }
         Ok(Self {
@@ -218,6 +218,10 @@ impl ReadSource for ListedSources {
     }
 
     fn entries(&self) -> Self::Iter {
+        #[expect(
+            clippy::needless_collect,
+            reason = "The returned iterator owns its child iterators without borrowing self"
+        )]
         let roots: Vec<Self::Iter> = self
             .roots
             .iter()
@@ -246,6 +250,10 @@ impl ReadSource for ListedSources {
     }
 }
 
+#[expect(
+    clippy::literal_string_with_formatting_args,
+    reason = "RusticError substitutes the attached path"
+)]
 fn read_symlink(
     path: &Path,
     save_opts: LocalSourceSaveOptions,
@@ -260,7 +268,7 @@ fn read_symlink(
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or_else(|| Path::new("."));
     let name = path.file_name().ok_or_else(error)?.to_owned();
 
     // The local walker follows symlink roots but preserves links encountered within a directory.

@@ -1,66 +1,60 @@
 //! Reading backup sources from files, using `--files-from-verbatim`
 //! and `--files-from-raw`.
 //!
-//! The rules follow restic 0.19.1 (`cmd/restic/cmd_backup.go`, `internal/textfile`):
+//! The formats are compatible with restic source lists:
 //!
-//! - `--files-from-verbatim`: same decoding; lines are taken literally (one trailing `\r`
-//!   removed), only empty lines are ignored.
+//! - `--files-from-verbatim`: UTF-8 or BOM-marked UTF-16. Lines are taken literally
+//!   (one trailing `\r` removed), and only empty lines are ignored.
 //! - `--files-from-raw`: names separated by NUL bytes; the listing must end with a NUL and
 //!   must not contain empty names.
 //!
-//! `-` as file name reads standard input, without text decoding.
+//! `-` as the list file name reads standard input using the same format.
 
 use std::{
-    fs,
+    fs, io,
     io::Read,
-    path::Path,
+    path::{self, Component, Path, PathBuf},
 };
 
 use anyhow::{Result, anyhow, bail};
+use ignore::WalkBuilder;
+use itertools::Itertools;
+use log::warn;
+use rustic_core::{
+    BackupOptions, ErrorKind, LocalSource, LocalSourceSaveOptions, PathList, ReadSource,
+    ReadSourceEntry, RusticError, RusticResult,
+};
 
 /// Read a listing given by `--files-from*`; `-` is standard input.
-fn read_bytes(file: &Path) -> Result<(Vec<u8>, bool)> {
+fn read_bytes(file: &Path) -> Result<Vec<u8>> {
     if file == Path::new("-") {
         let mut buf = Vec::new();
-        _ = std::io::stdin().read_to_end(&mut buf)?;
-        Ok((buf, true))
+        _ = io::stdin().read_to_end(&mut buf)?;
+        Ok(buf)
     } else {
-        Ok((
-            fs::read(file).map_err(|err| anyhow!("{}: {err}", file.display()))?,
-            false,
-        ))
+        fs::read(file).map_err(|err| anyhow!("{}: {err}", file.display()))
     }
 }
 
-/// Decode a text listing like restic's `textfile.Decode`: strip a UTF-8 BOM, decode UTF-16
-/// with BOM. Standard input is not decoded.
-fn decode_text(data: Vec<u8>, from_stdin: bool) -> Result<String> {
-    if !from_stdin {
-        if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-            return Ok(String::from_utf8(rest.to_vec())?);
-        }
-        let utf16 = |be: bool| -> Result<String> {
-            let units: Vec<u16> = data[2..]
-                .chunks(2)
-                .map(|c| {
-                    let pair = [c[0], *c.get(1).unwrap_or(&0)];
-                    if be {
-                        u16::from_be_bytes(pair)
-                    } else {
-                        u16::from_le_bytes(pair)
-                    }
-                })
-                .collect();
-            Ok(String::from_utf16(&units)?)
-        };
-        if data.starts_with(&[0xFF, 0xFE]) {
-            return utf16(false);
-        }
-        if data.starts_with(&[0xFE, 0xFF]) {
-            return utf16(true);
-        }
+fn decode_text(data: &[u8]) -> Result<String> {
+    type DecodeUnit = fn([u8; 2]) -> u16;
+    let (data, decode_unit): (_, DecodeUnit) = if let Some(data) = data.strip_prefix(&[0xFF, 0xFE])
+    {
+        (data, u16::from_le_bytes)
+    } else if let Some(data) = data.strip_prefix(&[0xFE, 0xFF]) {
+        (data, u16::from_be_bytes)
+    } else {
+        return Ok(
+            str::from_utf8(data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data))?.to_owned(),
+        );
+    };
+
+    let (pairs, remainder) = data.as_chunks::<2>();
+    if !remainder.is_empty() {
+        bail!("source list ends with an incomplete UTF-16 code unit");
     }
-    Ok(String::from_utf8(data)?)
+    let units: Vec<_> = pairs.iter().copied().map(decode_unit).collect();
+    Ok(String::from_utf16(&units)?)
 }
 
 /// Lines of `--files-from-verbatim`: literal, only empty lines removed.
@@ -92,7 +86,10 @@ pub(crate) fn names_raw(data: &[u8]) -> Result<Vec<String>> {
 }
 
 /// Read the newline-delimited lists, followed by the NUL-delimited lists.
-pub(crate) fn collect(verbatim: &[impl AsRef<Path>], raw: &[impl AsRef<Path>]) -> Result<Vec<String>> {
+pub(crate) fn collect(
+    verbatim: &[impl AsRef<Path>],
+    raw: &[impl AsRef<Path>],
+) -> Result<Vec<String>> {
     if verbatim
         .iter()
         .map(AsRef::as_ref)
@@ -107,14 +104,171 @@ pub(crate) fn collect(verbatim: &[impl AsRef<Path>], raw: &[impl AsRef<Path>]) -
 
     let mut out = Vec::new();
     for file in verbatim {
-        let (data, stdin) = read_bytes(file.as_ref())?;
-        out.extend(names_verbatim(&decode_text(data, stdin)?));
+        out.extend(names_verbatim(&decode_text(&read_bytes(file.as_ref())?)?));
     }
     for file in raw {
-        let (data, _) = read_bytes(file.as_ref())?;
-        out.extend(names_raw(&data)?);
+        out.extend(names_raw(&read_bytes(file.as_ref())?)?);
     }
     Ok(out)
+}
+
+/// Normalize list paths without resolving the final component of a symlink.
+fn normalize(path: &Path, absolute: bool) -> io::Result<PathBuf> {
+    let path: PathBuf = path
+        .strip_prefix("./")
+        .ok()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(path)
+        .components()
+        .collect();
+    if path.components().any(|c| c == Component::ParentDir) {
+        return match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => Ok(fs::canonicalize(parent)?.join(name)),
+            _ => fs::canonicalize(path),
+        };
+    }
+    if absolute {
+        return path::absolute(path);
+    }
+    Ok(if path == Path::new("-") {
+        PathBuf::from("./-")
+    } else {
+        path
+    })
+}
+
+pub(crate) fn checked_paths(source: &PathList) -> (Vec<(PathBuf, bool)>, u64) {
+    let paths = source.paths();
+    let absolute = paths
+        .iter()
+        .any(|p| p.has_root() || p.components().any(|c| c == Component::ParentDir));
+    let mut errors = 0;
+    let mut checked: Vec<_> = paths
+        .iter()
+        .filter_map(|path| {
+            match normalize(path, absolute)
+                .and_then(|path| Ok((path.symlink_metadata()?.is_symlink(), path)))
+            {
+                Ok((symlink, path)) => Some((path, symlink)),
+                Err(err) => {
+                    warn!("could not read source {}: {err}", path.display());
+                    errors += 1;
+                    None
+                }
+            }
+        })
+        .collect();
+    checked.sort_unstable();
+    checked.dedup_by(|(path, _), (other, _)| path == other);
+    (checked, errors)
+}
+
+pub(crate) struct ListedSources {
+    roots: Vec<ListedRoot>,
+    save_opts: LocalSourceSaveOptions,
+}
+
+enum ListedRoot {
+    Local(LocalSource),
+    Symlink(PathBuf),
+}
+
+impl ListedSources {
+    pub(crate) fn new(paths: &[(PathBuf, bool)], opts: &BackupOptions) -> RusticResult<Self> {
+        let mut roots = Vec::new();
+        for (symlink, paths) in &paths.iter().chunk_by(|(_, symlink)| *symlink) {
+            if symlink {
+                roots.extend(paths.map(|(path, _)| ListedRoot::Symlink(path.clone())));
+            } else {
+                let paths: Vec<_> = paths.map(|(path, _)| path).collect();
+                roots.push(ListedRoot::Local(LocalSource::new(
+                    opts.ignore_save_opts,
+                    &opts.excludes,
+                    &opts.ignore_filter_opts,
+                    &paths,
+                )?));
+            }
+        }
+        Ok(Self {
+            roots,
+            save_opts: opts.ignore_save_opts,
+        })
+    }
+}
+
+type LocalOpen = <LocalSource as ReadSource>::Open;
+
+impl ReadSource for ListedSources {
+    type Open = LocalOpen;
+    type Iter = Box<dyn Iterator<Item = RusticResult<ReadSourceEntry<Self::Open>>> + Send>;
+
+    fn size(&self) -> RusticResult<Option<u64>> {
+        let mut size = 0;
+        for root in &self.roots {
+            if let ListedRoot::Local(source) = root {
+                size += source.size()?.unwrap_or_default();
+            }
+        }
+        Ok(Some(size))
+    }
+
+    fn entries(&self) -> Self::Iter {
+        let roots: Vec<Self::Iter> = self
+            .roots
+            .iter()
+            .map(|root| -> Self::Iter {
+                match root {
+                    ListedRoot::Local(source) => Box::new(source.entries()),
+                    ListedRoot::Symlink(path) => {
+                        let path = path.clone();
+                        let save_opts = self.save_opts;
+                        Box::new(std::iter::once_with(move || read_symlink(&path, save_opts)))
+                    }
+                }
+            })
+            .collect();
+        Box::new(roots.into_iter().flatten())
+    }
+}
+
+fn read_symlink(
+    path: &Path,
+    save_opts: LocalSourceSaveOptions,
+) -> RusticResult<ReadSourceEntry<LocalOpen>> {
+    let error = || {
+        RusticError::new(
+            ErrorKind::InputOutput,
+            "Failed to read listed symlink `{path}`.",
+        )
+        .attach_context("path", path.display().to_string())
+    };
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path.file_name().ok_or_else(error)?.to_owned();
+
+    // The local walker follows symlink roots but preserves links encountered within a directory.
+    let mut walk = WalkBuilder::new(parent);
+    _ = walk
+        .standard_filters(false)
+        .min_depth(Some(1))
+        .max_depth(Some(1))
+        .filter_entry(move |entry| entry.file_name() == name && entry.path_is_symlink());
+    let entry = walk
+        .build()
+        .find_map(std::result::Result::ok)
+        .ok_or_else(error)?;
+    let mut entry = save_opts.map_entry(entry).map_err(|err| {
+        RusticError::with_source(
+            ErrorKind::InputOutput,
+            "Failed to map listed symlink `{path}`.",
+            err,
+        )
+        .attach_context("path", path.display().to_string())
+    })?;
+    entry.path = path.to_path_buf();
+    Ok(entry)
 }
 
 #[cfg(test)]
@@ -143,16 +297,11 @@ mod tests {
 
     #[test]
     fn decoding() {
-        let mut bom = vec![0xEF, 0xBB, 0xBF];
-        bom.extend(b"a\n");
-        assert_eq!(decode_text(bom.clone(), false).unwrap(), "a\n");
-        // stdin is not decoded
-        assert!(decode_text(bom, true).unwrap().starts_with('\u{feff}'));
-        let mut le = vec![0xFF, 0xFE];
-        for u in "b\r\n".encode_utf16() {
-            le.extend(u.to_le_bytes());
-        }
-        assert_eq!(decode_text(le, false).unwrap(), "b\r\n");
+        assert_eq!(decode_text(b"\xef\xbb\xbfa\n").unwrap(), "a\n");
+        assert_eq!(decode_text(b"\xff\xfea\0\n\0").unwrap(), "a\n");
+        assert_eq!(decode_text(b"\xfe\xff\0a\0\n").unwrap(), "a\n");
+        assert!(decode_text(b"\xff\xfea").is_err());
+        assert!(decode_text(b"\xfe\xff\0").is_err());
+        assert!(decode_text(b"\xff\xfe\0\xd8").is_err());
     }
-
 }

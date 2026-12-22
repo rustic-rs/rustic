@@ -11,6 +11,8 @@
 use std::os::unix::fs::symlink;
 
 use dircmp::Comparison;
+use std::{fs, time::Duration};
+
 use tempfile::{TempDir, tempdir};
 
 use assert_cmd::Command;
@@ -47,6 +49,186 @@ fn setup() -> TestResult<TempDir> {
         .stderr(predicate::str::contains("successfully added."));
 
     Ok(temp_dir)
+}
+
+#[test]
+fn test_backup_literal_source_lists() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::write(root.join("-"), "literal dash")?;
+    fs::write(root.join("#verbatim"), "no comment")?;
+    fs::write(root.join("raw,name"), "literal comma")?;
+    fs::write(root.join("sources.raw"), b"raw,name\0")?;
+
+    rustic_runner(&temp_dir)?
+        .timeout(Duration::from_secs(30))
+        .current_dir(root)
+        .args([
+            "backup",
+            "--files-from-verbatim",
+            "-",
+            "--files-from-raw",
+            "sources.raw",
+        ])
+        .write_stdin(b"\xef\xbb\xbf./-\r\n#verbatim\r\n".as_slice())
+        .assert()
+        .success();
+
+    for (name, contents) in [
+        ("-", "literal dash"),
+        ("#verbatim", "no comment"),
+        ("raw,name", "literal comma"),
+    ] {
+        rustic_runner(&temp_dir)?
+            .args(["dump", &format!("latest:/{name}")])
+            .assert()
+            .success()
+            .stdout(contents);
+    }
+
+    // A one-entry list containing "-" is also a local file, not backup stdin.
+    rustic_runner(&temp_dir)?
+        .timeout(Duration::from_secs(30))
+        .current_dir(root)
+        .args(["backup", "--files-from-raw", "-"])
+        .write_stdin(b"-\0".as_slice())
+        .assert()
+        .success();
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/-"])
+        .assert()
+        .success()
+        .stdout("literal dash");
+
+    Ok(())
+}
+
+#[test]
+fn test_backup_source_lists_report_missing_paths() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::write(root.join("present"), "present file")?;
+    fs::write(root.join("sources.txt"), "present\nmissing\n")?;
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args([
+            "backup",
+            "--files-from-verbatim",
+            "sources.txt",
+            "missing-positional",
+        ])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("could not read source missing:"))
+        .stderr(predicate::str::contains(
+            "could not read source missing-positional:",
+        ));
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/present"])
+        .assert()
+        .success()
+        .stdout("present file");
+
+    fs::write(root.join("sources.txt"), "missing\n")?;
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args(["backup", "--files-from-verbatim", "sources.txt"])
+        .assert()
+        .code(3);
+    rustic_runner(&temp_dir)?
+        .arg("snapshots")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("total: 1 snapshot(s)"));
+
+    Ok(())
+}
+
+#[test]
+fn test_backup_run_before_creates_source_list_and_source() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+
+    #[cfg(windows)]
+    let commands = r#""cmd /C copy list-template sources.txt", "cmd /C copy data-template data""#;
+    #[cfg(not(windows))]
+    let commands = r#""cp list-template sources.txt", "cp data-template data""#;
+
+    fs::write(root.join("list-template"), "data\n")?;
+    fs::write(root.join("data-template"), "created by hook")?;
+    fs::write(
+        root.join("hooks.toml"),
+        format!("[backup.hooks]\nrun-before = [{commands}]\n"),
+    )?;
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args([
+            "-P",
+            "hooks",
+            "backup",
+            "--files-from-verbatim",
+            "sources.txt",
+        ])
+        .assert()
+        .success();
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/data"])
+        .assert()
+        .success()
+        .stdout("created by hook");
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_backup_source_lists_preserve_explicit_symlinks() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path().canonicalize()?;
+    fs::create_dir(root.join("target-dir"))?;
+    fs::write(
+        root.join("target-dir").join("secret.txt"),
+        "skip link target",
+    )?;
+    fs::write(root.join("target-file"), "skip link target")?;
+    symlink("target-dir", root.join("dir-link"))?;
+    symlink("target-file", root.join("file-link"))?;
+    symlink("missing-target", root.join("dangling"))?;
+    let sources = format!(
+        "{}\0{}\0dangling\0",
+        root.join("dir-link").display(),
+        root.join("file-link").display()
+    );
+
+    rustic_runner(&temp_dir)?
+        .current_dir(&root)
+        .args(["backup", "--files-from-raw", "-"])
+        .write_stdin(sources)
+        .assert()
+        .success();
+
+    let restored = root.join("restored");
+    rustic_runner(&temp_dir)?
+        .args(["restore", &format!("latest:{}", root.display())])
+        .arg(&restored)
+        .assert()
+        .success();
+    for (name, target) in [
+        ("dir-link", "target-dir"),
+        ("file-link", "target-file"),
+        ("dangling", "missing-target"),
+    ] {
+        assert_eq!(
+            fs::read_link(restored.join(name))?,
+            std::path::Path::new(target)
+        );
+    }
+    assert!(!restored.join("target-dir").exists());
+    assert!(!restored.join("target-file").exists());
+
+    Ok(())
 }
 
 #[test]

@@ -186,7 +186,7 @@ fn test_backup_run_before_creates_source_list_and_source() -> TestResult<()> {
 #[test]
 fn test_backup_source_lists_preserve_explicit_symlinks() -> TestResult<()> {
     let temp_dir = setup()?;
-    let root = temp_dir.path();
+    let root = temp_dir.path().canonicalize()?;
     fs::create_dir(root.join("target-dir"))?;
     fs::write(
         root.join("target-dir").join("secret.txt"),
@@ -203,7 +203,7 @@ fn test_backup_source_lists_preserve_explicit_symlinks() -> TestResult<()> {
     );
 
     rustic_runner(&temp_dir)?
-        .current_dir(root)
+        .current_dir(&root)
         .args(["backup", "--files-from-raw", "-"])
         .write_stdin(sources)
         .assert()

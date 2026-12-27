@@ -99,6 +99,12 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           fetch-depth: 0 # fetch all history so that git describe works
+      - name: Install unzip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install unzip --yes --no-progress
+          "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Create binary artifact
         uses: rustic-rs/create-binary-artifact-action@main # dev
         with:

@@ -1,4 +1,4 @@
-use abscissa_core::Application;
+use abscissa_core::{Application, FrameworkError, FrameworkErrorKind};
 use anyhow::Result;
 use comfy_table::{
     Attribute, Cell, CellAlignment, ContentArrangement, Table, presets::ASCII_MARKDOWN,
@@ -9,6 +9,8 @@ use minijinja::{
     AutoEscape, Environment, UndefinedBehavior, Value, context, path_loader, syntax::SyntaxConfig,
     value::Serde,
 };
+use regex_lite::Regex;
+
 use rustic_core::{
     CopySnapshot, ForgetGroups, Group,
     repofile::{KeyFile, KeyId, RusticTime, SnapshotFile},
@@ -19,7 +21,7 @@ use crate::{
     commands::{repoinfo::RepoInfos, snapshots::SnapshotCmd},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Alignment {
     Left,
     Right,
@@ -27,15 +29,19 @@ pub(crate) enum Alignment {
 }
 
 /// helper func for parsing a table from a string
-/// rows are strictly separated by "---\n", prependended by whitespaces, first row is taken as header
+/// rows are separated by a line containing "---", first row is taken as header
 /// columns are separated by |
 /// Alignment of columns is set in the header using '<' and '>' , e.g. "| left | left <|> center <|> right |"
 fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = Vec<&str>>) {
-    let mut rows = value
-        .split("---\n")
+    let re = Regex::new(r"(?m)^[ \t]*---[ \t]*\r?\n").unwrap();
+    let rows: Vec<_> = re
+        .split(value)
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(|line| line.trim_matches('|').split('|').map(str::trim));
+        .collect();
+    let mut rows = rows
+        .into_iter()
+        .map(|line| line.trim().trim_matches('|').split('|').map(str::trim));
 
     // parse header and extract alignment
     let mut headers = Vec::new();
@@ -54,7 +60,7 @@ fn parse_table(value: &str) -> (Vec<&str>, Vec<Alignment>, impl Iterator<Item = 
                 // "Title" -> left-aligned (default)
                 _ => (raw, Alignment::Left),
             };
-            headers.push(title);
+            headers.push(title.trim());
             alignments.push(align);
         }
     }
@@ -105,6 +111,56 @@ fn durationformat(duration: f64) -> String {
 }
 
 static DEFAULT_TEMPLATES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/jinja2_templates");
+
+pub(crate) fn render_profile(
+    source: String,
+    substitute_env: bool,
+    template: bool,
+) -> Result<String, FrameworkError> {
+    let source = if substitute_env {
+        subst::substitute(&source, &subst::Env).map_err(|e| {
+            abscissa_core::error::context::Context::new(
+                FrameworkErrorKind::ParseError,
+                Some(Box::new(e)),
+            )
+        })?
+    } else {
+        source
+    };
+    if !template {
+        return Ok(source);
+    }
+
+    let mut env = Environment::new();
+    env.set_auto_escape_callback(|_| AutoEscape::None);
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    minijinja_contrib::add_to_environment(&mut env);
+    env.add_function(
+        "env",
+        |name: &str, default: Option<String>| -> Result<String, minijinja::Error> {
+            match std::env::var(name) {
+                Ok(value) => Ok(value),
+                Err(std::env::VarError::NotPresent) => default.ok_or_else(|| {
+                    minijinja::Error::new(
+                        minijinja::ErrorKind::InvalidOperation,
+                        format!("environment variable `{name}` is not set"),
+                    )
+                }),
+                Err(std::env::VarError::NotUnicode(_)) => Err(minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    format!("environment variable `{name}` is not valid Unicode"),
+                )),
+            }
+        },
+    );
+    env.render_str(&source, context!()).map_err(|e| {
+        abscissa_core::error::context::Context::new(
+            FrameworkErrorKind::ParseError,
+            Some(Box::new(e)),
+        )
+        .into()
+    })
+}
 
 fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {
     let config = RUSTIC_APP.config();
@@ -230,4 +286,33 @@ pub fn tui_snapshot_diff_details(
         process_row(row);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Alignment, parse_table};
+
+    #[test]
+    fn parse_table_accepts_lf_and_crlf() {
+        for newline in ["\n", "\r\n"] {
+            let input = [
+                "|>Name |> Value<|",
+                "  ---",
+                "one | 1",
+                "---  ",
+                "two | 2",
+                "",
+            ]
+            .join(newline);
+
+            let (headers, alignments, rows) = parse_table(&input);
+
+            assert_eq!(headers, ["Name", "Value"]);
+            assert_eq!(alignments, [Alignment::Right, Alignment::Center]);
+            assert_eq!(
+                rows.collect::<Vec<_>>(),
+                [vec!["one", "1"], vec!["two", "2"]]
+            );
+        }
+    }
 }

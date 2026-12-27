@@ -266,7 +266,7 @@ fn write_zip_contents(
         if let Some(mtime) = node.meta.mtime {
             options = options.last_modified_time(
                 mtime
-                    .to_zoned(TimeZone::UTC)
+                    .to_zoned_datetime(TimeZone::UTC)
                     .datetime()
                     .try_into()
                     .unwrap_or_default(),

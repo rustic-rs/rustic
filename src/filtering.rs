@@ -3,6 +3,8 @@ use crate::error::RhaiErrorKinds;
 
 #[cfg(feature = "rhai")]
 use std::error::Error;
+#[cfg(feature = "jq")]
+use std::sync::Arc;
 use std::{
     fmt::{Debug, Display},
     str::FromStr,
@@ -12,7 +14,7 @@ use std::{
 use anyhow::{anyhow, bail};
 use bytesize::ByteSize;
 use derive_more::derive::Display;
-use jiff::{Zoned, civil::Time, tz::TimeZone};
+use jiff::{ZonedDateTime, civil::Time, tz::TimeZone};
 use log::warn;
 use rustic_core::{
     StringList,
@@ -24,7 +26,8 @@ use conflate::Merge;
 
 #[cfg(feature = "jq")]
 use jaq_core::{
-    Compiler, Ctx, Filter, Native, RcIter,
+    Compiler, Ctx, Filter, Vars,
+    data::JustLut,
     load::{Arena, File, Loader},
 };
 #[cfg(feature = "jq")]
@@ -32,8 +35,6 @@ use jaq_json::Val;
 #[cfg(feature = "rhai")]
 use rhai::{AST, Dynamic, Engine, FnPtr, serde::to_dynamic};
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "jq")]
-use serde_json::Value;
 use serde_with::{DisplayFromStr, serde_as};
 
 /// A function to filter snapshots
@@ -87,24 +88,32 @@ fn string_to_fn(s: &str) -> Option<SnapshotFn> {
 
 #[cfg(feature = "jq")]
 #[derive(Clone)]
-pub(crate) struct SnapshotJq(Filter<Native<Val>>);
+pub(crate) struct SnapshotJq(Arc<Filter<JustLut<Val>>>);
 
 #[cfg(feature = "jq")]
 impl FromStr for SnapshotJq {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let program = File { code: s, path: () };
-        let loader = Loader::new(jaq_std::defs().chain(jaq_json::defs()));
+        let loader = Loader::new(
+            jaq_core::defs()
+                .chain(jaq_std::defs())
+                .chain(jaq_json::defs()),
+        );
         let arena = Arena::default();
         let modules = loader
             .load(&arena, program)
             .map_err(|errs| anyhow!("errors loading modules in jq: {errs:?}"))?;
-        let filter = Compiler::<_, Native<_>>::default()
-            .with_funs(jaq_std::funs().chain(jaq_json::funs()))
+        let filter = Compiler::<_, JustLut<Val>>::default()
+            .with_funs(
+                jaq_core::funs()
+                    .chain(jaq_std::funs())
+                    .chain(jaq_json::funs()),
+            )
             .compile(modules)
             .map_err(|errs| anyhow!("errors during compiling filters in jq: {errs:?}"))?;
 
-        Ok(Self(filter))
+        Ok(Self(Arc::new(filter)))
     }
 }
 
@@ -112,19 +121,18 @@ impl FromStr for SnapshotJq {
 impl SnapshotJq {
     fn call(&self, snap: &SnapshotFile) -> Result<bool, anyhow::Error> {
         let input = serde_json::to_value(snap)?;
-
-        let inputs = RcIter::new(core::iter::empty());
-        let res = self.0.run((Ctx::new([], &inputs), Val::from(input))).next();
+        let input = serde_json::from_value::<Val>(input)?;
+        let ctx = Ctx::<JustLut<Val>>::new(&self.0.lut, Vars::new([]));
+        let res = self
+            .0
+            .id
+            .run((ctx, input))
+            .map(|res| res.map_err(|err| anyhow!("{err:?}")))
+            .next();
 
         match res {
-            Some(Ok(val)) => {
-                let val: Value = val.into();
-                match val.as_bool() {
-                    Some(true) => Ok(true),
-                    Some(false) => Ok(false),
-                    None => bail!("expression does not return bool"),
-                }
-            }
+            Some(Ok(Val::Bool(true))) => Ok(true),
+            Some(Ok(Val::Bool(false))) => Ok(false),
             _ => bail!("expression does not return bool"),
         }
     }
@@ -314,10 +322,10 @@ impl SnapshotFilter {
 }
 
 #[derive(Debug, Clone, Display)]
-struct AfterDate(Zoned);
+struct AfterDate(ZonedDateTime);
 
 impl AfterDate {
-    fn matches(&self, datetime: &Zoned) -> bool {
+    fn matches(&self, datetime: &ZonedDateTime) -> bool {
         &self.0 < datetime
     }
 }
@@ -330,10 +338,10 @@ impl FromStr for AfterDate {
 }
 
 #[derive(Debug, Clone, Display)]
-struct BeforeDate(Zoned);
+struct BeforeDate(ZonedDateTime);
 
 impl BeforeDate {
-    fn matches(&self, datetime: &Zoned) -> bool {
+    fn matches(&self, datetime: &ZonedDateTime) -> bool {
         datetime < self.0
     }
 }
@@ -414,5 +422,16 @@ mod tests {
     ) {
         assert_eq!(input.from.map(|v| v.0), from);
         assert_eq!(input.to.map(|v| v.0), to);
+    }
+
+    #[cfg(feature = "jq")]
+    #[test]
+    fn jq_filter_matches_snapshot() {
+        let mut snapshot = SnapshotFile::default();
+        snapshot.hostname = "host".to_owned();
+
+        let filter = SnapshotJq::from_str(".hostname == \"host\"").unwrap();
+
+        assert!(filter.call(&snapshot).unwrap());
     }
 }

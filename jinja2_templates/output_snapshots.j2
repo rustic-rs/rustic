@@ -17,11 +17,16 @@ Snapshots for {{ display_group(group.group_key)}}:
   {% endfor %}
 {% else %}
   {% if opts is defined and not opts.all %}
-    {# group snapshots by identical tree; use only the first snapshot of the group and set the count in a separate array "counts" #}
-    {% set ns = namespace(counts=[], snaps=[]) %}
-    {% for key, group in snapshots | groupby("tree") %}
-    {% set ns.counts = ns.counts + [group | length] %}
-    {% set ns.snaps = ns.snaps + [group | first] %}
+    {# summarize runs of consecutive snapshots with an identical tree: keep the first snapshot of each run and set the run length in a separate array "counts". Don't use `groupby` here, it sorts by tree id and so loses the order by time #}
+    {% set ns = namespace(counts=[], snaps=[], previous_tree=none) %}
+    {% for snap in snapshots %}
+    {% if ns.snaps and snap.tree == ns.previous_tree %}
+    {% set ns.counts = ns.counts[:-1] + [ns.counts[-1] + 1] %}
+    {% else %}
+    {% set ns.counts = ns.counts + [1] %}
+    {% set ns.snaps = ns.snaps + [snap] %}
+    {% endif %}
+    {% set ns.previous_tree = snap.tree %}
     {% endfor %}
     {% set snapshots = ns.snaps %}
     {% set counts = ns.counts %}

@@ -94,6 +94,10 @@ jobs:
         env:
           INSTA_UPDATE: new
 
+      - name: Verify Cargo package
+        if: matrix.job.os == 'ubuntu-latest'
+        run: cargo package --locked
+
       - name: Upload snapshots of failed tests
         if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

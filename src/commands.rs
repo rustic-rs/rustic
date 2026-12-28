@@ -192,6 +192,8 @@ impl Runnable for EntryPoint {
     fn run(&self) {
         // Set up panic hook for better error messages and logs
         setup_panic!();
+        #[cfg(unix)]
+        terminate_on_broken_stdout_pipe();
 
         // Set up Ctrl-C handler
         let (tx, rx) = channel();
@@ -210,6 +212,34 @@ impl Runnable for EntryPoint {
         self.commands.run();
         RUSTIC_APP.shutdown(Shutdown::Graceful)
     }
+}
+
+/// `print!` and `println!` panic if stdout is a pipe whose reader has gone away,
+/// e.g. `rustic snapshots | head`. Instead of reporting this as a crash, terminate
+/// by `SIGPIPE` like other command line tools do in this situation.
+///
+/// Only this exact panic is affected; other write errors (e.g. to pipes of child
+/// processes) are still returned as errors.
+#[cfg(unix)]
+fn terminate_on_broken_stdout_pipe() {
+    let broken_pipe_msg = format!(
+        "failed printing to stdout: {}",
+        std::io::Error::from_raw_os_error(libc::EPIPE)
+    );
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.payload_as_str() == Some(broken_pipe_msg.as_str()) {
+            // SAFETY: restoring the default action of SIGPIPE and raising it only
+            // terminates the process.
+            unsafe {
+                _ = libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                _ = libc::raise(libc::SIGPIPE);
+            }
+            // SIGPIPE may be blocked; exit with the status a shell reports for it.
+            std::process::exit(128 + libc::SIGPIPE);
+        }
+        hook(info);
+    }));
 }
 
 /// This trait allows you to define how application configuration is loaded.

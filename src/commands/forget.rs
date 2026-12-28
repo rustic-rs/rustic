@@ -8,7 +8,7 @@ use abscissa_core::{Command, FrameworkError, Runnable};
 use abscissa_core::{Shutdown, config::Override};
 use anyhow::Result;
 use conflate::Merge;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use log::info;
 use rustic_core::repofile::RusticTime;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub(super) struct ForgetCmd {
 
     /// Set the date/time (e.g. "2021-01-21) to use when evaluating retention rules; can be used to test the rules (default: now)
     #[clap(long,value_parser = RusticTime::parse_system)]
-    pub forget_time: Option<Zoned>,
+    pub forget_time: Option<ZonedDateTime>,
 
     /// Show infos in json format
     #[clap(long)]
@@ -118,7 +118,7 @@ impl ForgetCmd {
         if let Some(time) = &self.forget_time {
             info!("using time: {time}");
         }
-        let now = self.forget_time.clone().unwrap_or_else(Zoned::now);
+        let now = self.forget_time.clone().unwrap_or_else(ZonedDateTime::now);
 
         let groups = if self.ids.is_empty() {
             ForgetGroups::from_grouped_snapshots_with_retention(

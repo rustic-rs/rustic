@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, iter::once, mem, str::FromStr};
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use itertools::Itertools;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph},
@@ -741,7 +741,7 @@ impl<'a> Snapshots<'a> {
             self.toggle_mark();
         }
 
-        let now = Zoned::now();
+        let now = ZonedDateTime::now();
         for (snap, status) in self.snapshots.iter_mut().zip(self.snaps_status.iter_mut()) {
             if status.marked {
                 if status.to_forget {

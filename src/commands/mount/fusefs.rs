@@ -21,6 +21,9 @@ use fuse_mt::{
 
 use crate::repository::IndexedRepo;
 
+// Block size in bytes for `FileAttr::blocks` (see stat(3type)).
+const BLOCK_SIZE: u64 = 512;
+
 pub struct FuseFS {
     repo: IndexedRepo,
     vfs: Vfs,
@@ -93,7 +96,7 @@ fn node_to_file_attr(node: &Node, now: SystemTime) -> FileAttr {
         // Size in bytes
         size: node.meta.size,
         // Size in blocks
-        blocks: 0,
+        blocks: node.meta.size.div_ceil(BLOCK_SIZE),
         // Time of last access
         atime: timestamp_to_systemtime(node.meta.atime),
         // Time of last modification
@@ -276,6 +279,29 @@ mod tests {
         );
         let attr = node_to_file_attr(&node, SystemTime::now());
         assert_eq!(attr.rdev, 0);
+    }
+
+    #[test]
+    fn test_node_to_file_attr_blocks() {
+        let cases = [
+            (0, 0),
+            (1, 1),
+            (511, 1),
+            (512, 1),
+            (513, 2),
+            (1024, 2),
+            (u64::MAX, u64::MAX.div_ceil(BLOCK_SIZE)),
+        ];
+        for (size, expected_blocks) in cases {
+            let meta = Metadata {
+                size,
+                ..Metadata::default()
+            };
+            let node = Node::new_node(OsStr::new("test_file"), NodeType::File, meta);
+            let attr = node_to_file_attr(&node, SystemTime::now());
+            assert_eq!(attr.size, size);
+            assert_eq!(attr.blocks, expected_blocks);
+        }
     }
 
     #[test]

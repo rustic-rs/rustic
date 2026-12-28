@@ -427,8 +427,10 @@ mod tests {
     #[cfg(feature = "jq")]
     #[test]
     fn jq_filter_matches_snapshot() {
-        let mut snapshot = SnapshotFile::default();
-        snapshot.hostname = "host".to_owned();
+        let snapshot = SnapshotFile {
+            hostname: "host".to_owned(),
+            ..Default::default()
+        };
 
         let filter = SnapshotJq::from_str(".hostname == \"host\"").unwrap();
 

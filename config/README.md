@@ -56,14 +56,17 @@ options. Therefore `commandline arguments` have the highest precedence.
 
 ## Profiles
 
-Configuration files can be placed in the user's local config directory, e.g.
-`~/.config/rustic/` or in the global config dir, e.g. `/etc/rustic/`. You can
-use different config files, e.g. `myconfig.toml` and use the `-P` option to
-specify the profile name, e.g. `rustic -P myconfig`. The current directory is
-also searched, after the user and global config directories. For each directory,
-rustic looks for `myconfig.toml` first, then `myconfig.toml.jj2`. Specify either
-suffix explicitly to select only that file type. These rules also apply to
-profiles referenced through `use-profiles`.
+Rustic checks the user's config directory first, then the global config
+directory (e.g. `/etc/rustic/`), then the current working directory.
+
+On macOS the user's config directory is `~/Library/Application Support/rustic/`.
+On Linux it is `$XDG_CONFIG_HOME/rustic/` if `XDG_CONFIG_HOME` is an absolute
+path, and `~/.config/rustic/` otherwise.
+
+Use the `-P` option to choose a profile, for example `rustic -P myconfig`. In
+each directory, Rustic looks for `myconfig.toml` first, then
+`myconfig.toml.jj2`. Specify either suffix explicitly to select only that file
+type. These rules also apply to profiles referenced through `use-profiles`.
 
 Files ending in `.toml.jj2` are rendered as MiniJinja templates before TOML
 parsing. Use `env("NAME")` to read a Unicode environment variable, or

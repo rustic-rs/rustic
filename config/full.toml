@@ -1,7 +1,8 @@
 # Full rustic config file containing all options which are available through the config file.
 #
-# This file should be placed in the user's local config dir (~/.config/rustic/) or in the global
-# config dir (/etc/rustic).
+# Place this file in the user's config dir (defaults to ~/.config/rustic/ on
+# Linux and ~/Library/Application Support/rustic/ on macOS) or in the global
+# config dir (e.g. /etc/rustic).
 # If you save it under NAME.toml, use "rustic -P NAME" to access this profile.
 #
 # Note that most options can be overwritten by the corresponding command line option.

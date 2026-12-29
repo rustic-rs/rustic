@@ -2,6 +2,8 @@
 
 use crate::{Application, RUSTIC_APP, status_err};
 
+use std::io::Write;
+
 use abscissa_core::{Command, Runnable, Shutdown};
 
 use anyhow::Result;
@@ -34,6 +36,12 @@ enum CatSubCmd {
     Tree(TreeOpts),
     /// Display the masterkey
     Masterkey,
+    /// Display a stored key file as JSON by ID or unique prefix
+    Key(IdOpt),
+    /// Write raw pack bytes to stdout by ID or unique prefix
+    Pack(IdOpt),
+    /// Write a data or tree blob to stdout by full ID
+    Blob(IdOpt),
 }
 
 #[derive(Default, clap::Parser, Debug)]
@@ -83,6 +91,23 @@ impl CatCmd {
             CatSubCmd::Masterkey => config
                 .repository
                 .run_open(|repo| Ok(serde_json::to_vec(&repo.key())?.into()))?,
+            CatSubCmd::Key(opt) => config
+                .repository
+                .run_open(|repo| Ok(repo.cat_file_raw(FileType::Key, &opt.id)?))?,
+            CatSubCmd::Pack(opt) => {
+                let data = config
+                    .repository
+                    .run_open(|repo| Ok(repo.cat_file_raw(FileType::Pack, &opt.id)?))?;
+                std::io::stdout().write_all(&data)?;
+                return Ok(());
+            }
+            CatSubCmd::Blob(opt) => {
+                let data = config
+                    .repository
+                    .run_indexed(|repo| Ok(repo.cat_blob_any(&opt.id)?))?;
+                std::io::stdout().write_all(&data)?;
+                return Ok(());
+            }
         };
         println!("{}", String::from_utf8(data.to_vec())?);
 

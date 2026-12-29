@@ -45,7 +45,7 @@ const UNREADABLE_SOURCE_WARNING: &str = "Warning: at least one source file could
 #[derive(Clone, Command, Default, Debug, clap::Parser, Serialize, Deserialize, Merge)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 #[command(
-    after_help = "Exit status:\n  0  backup was successful\n  1  fatal error (no snapshot created)\n  3  some source files could not be read (incomplete snapshot created)"
+    after_help = "Exit status:\n  0  backup was successful\n  1  fatal error (no snapshot created)\n  3  some source files could not be read (an incomplete snapshot may have been created)"
 )]
 // Note: using cli_sources, sources and snapshots within this struct is a hack to support serde(deny_unknown_fields)
 // for deserializing the backup options from TOML
@@ -66,6 +66,20 @@ pub struct BackupCmd {
     #[merge(skip)]
     #[serde(skip)]
     cli_name: Vec<String>,
+
+    /// Read backup sources from a file, one per line, taken literally: no comments, no
+    /// globbing, no whitespace removal ("-" for stdin; can be specified multiple times)
+    #[clap(long, value_name = "FILE", value_hint = ValueHint::FilePath, conflicts_with = "cli_name")]
+    #[merge(skip)]
+    #[serde(skip)]
+    files_from_verbatim: Vec<PathBuf>,
+
+    /// Read backup sources from a file, separated by NUL bytes, taken literally
+    /// ("-" for stdin; can be specified multiple times)
+    #[clap(long, value_name = "FILE", value_hint = ValueHint::FilePath, conflicts_with = "cli_name")]
+    #[merge(skip)]
+    #[serde(skip)]
+    files_from_raw: Vec<PathBuf>,
 
     /// Don't run the backup, but only list files which would be backup'ed.
     #[clap(long)]
@@ -250,7 +264,32 @@ impl Runnable for BackupCmd {
 impl BackupCmd {
     fn inner_run(&self, repo: Repo) -> Result<u64> {
         let config = RUSTIC_APP.config();
-        let snapshots = self.get_snapshots_to_backup()?;
+        let hooks = self.hooks(
+            &config.backup.hooks,
+            "backup",
+            itertools::join(&config.backup.sources, ","),
+        );
+
+        if self.uses_files_from() {
+            return hooks.use_with(|| {
+                let sources = self.sources_with_files_from()?;
+                let snapshots = self.get_snapshots_to_backup(&sources)?;
+                let repo = self.open_backup_repo(repo, &snapshots)?;
+                Self::backup_snapshots(snapshots, &repo)
+            });
+        }
+
+        let snapshots = self.get_snapshots_to_backup(&self.cli_sources)?;
+        let repo = self.open_backup_repo(repo, &snapshots)?;
+        hooks.use_with(|| Self::backup_snapshots(snapshots, &repo))
+    }
+
+    fn open_backup_repo(
+        &self,
+        repo: Repo,
+        snapshots: &[(Self, PathList)],
+    ) -> Result<IndexedIdsRepo> {
+        let config = RUSTIC_APP.config();
 
         // Initialize repository if init is set and it is not yet initialized
         let do_init =
@@ -270,36 +309,30 @@ impl BackupCmd {
             )?
         } else {
             repo.open(&config.repository.credential_opts)?
-        }
-        .to_indexed_ids()?;
-
-        let hooks = self.hooks(
-            &config.backup.hooks,
-            "backup",
-            itertools::join(&config.backup.sources, ","),
-        );
-
-        hooks.use_with(|| -> Result<_> {
-            let mut is_err = false;
-            let mut source_errors = 0;
-            for (opts, sources) in snapshots {
-                match opts.backup_snapshot(sources.clone(), &repo) {
-                    Ok(n) => source_errors += n,
-                    Err(err) => {
-                        error!("error backing up {sources}: {err}");
-                        is_err = true;
-                    }
-                }
-            }
-            if is_err {
-                Err(anyhow!("Not all snapshots were generated successfully!"))
-            } else {
-                Ok(source_errors)
-            }
-        })
+        };
+        Ok(repo.to_indexed_ids()?)
     }
 
-    fn get_snapshots_to_backup(&self) -> Result<Vec<(Self, PathList)>> {
+    fn backup_snapshots(snapshots: Vec<(Self, PathList)>, repo: &IndexedIdsRepo) -> Result<u64> {
+        let mut is_err = false;
+        let mut source_errors = 0;
+        for (opts, sources) in snapshots {
+            match opts.backup_snapshot(sources.clone(), repo) {
+                Ok(n) => source_errors += n,
+                Err(err) => {
+                    error!("error backing up {sources}: {err}");
+                    is_err = true;
+                }
+            }
+        }
+        if is_err {
+            Err(anyhow!("Not all snapshots were generated successfully!"))
+        } else {
+            Ok(source_errors)
+        }
+    }
+
+    fn get_snapshots_to_backup(&self, cli_sources: &[String]) -> Result<Vec<(Self, PathList)>> {
         let config = RUSTIC_APP.config();
         let mut config_snapshots = config
             .backup
@@ -307,8 +340,8 @@ impl BackupCmd {
             .iter()
             .map(|opt| (opt.clone(), PathList::from_iter(&opt.sources)));
 
-        if !self.cli_sources.is_empty() {
-            let sources = PathList::from_iter(&self.cli_sources);
+        if !cli_sources.is_empty() {
+            let sources = PathList::from_iter(cli_sources);
             let mut opts = self.clone();
             // merge Options from config file, if given
             if let Some((config_opts, _)) = config_snapshots.find(|(_, s)| s == &sources) {
@@ -338,6 +371,25 @@ impl BackupCmd {
         Ok(config_snapshots)
     }
 
+    fn uses_files_from(&self) -> bool {
+        !self.files_from_verbatim.is_empty() || !self.files_from_raw.is_empty()
+    }
+
+    /// Positional sources plus the paths read from literal list files.
+    fn sources_with_files_from(&self) -> Result<Vec<String>> {
+        if self.stdin_command.is_some() || self.cli_sources.iter().any(|s| s == "-") {
+            bail!(
+                "backing up stdin cannot be combined with --files-from-verbatim or --files-from-raw"
+            );
+        }
+        let mut sources =
+            super::files_from::collect(&self.files_from_verbatim, &self.files_from_raw)?;
+        sources.extend(self.cli_sources.iter().cloned());
+        if sources.is_empty() {
+            bail!("nothing to backup, please specify source files/dirs");
+        }
+        Ok(sources)
+    }
     fn hooks(&self, hooks: &Hooks, action: &str, source: impl Display) -> Hooks {
         let mut hooks_variables =
             HashMap::from([("RUSTIC_ACTION".to_string(), action.to_string())]);
@@ -369,18 +421,29 @@ impl BackupCmd {
 
     fn backup_source(
         source: &PathList,
+        from_list: bool,
         options: BTreeMap<String, String>,
         ls: bool,
         backup_opts: BackupOptions,
         snap: &mut SnapshotFile,
         repo: &IndexedIdsRepo,
-    ) -> Result<()> {
+    ) -> Result<(bool, u64)> {
+        if from_list {
+            let (checked, source_errors) = super::files_from::checked_paths(source);
+            if checked.is_empty() {
+                return Ok((false, source_errors));
+            }
+            let source = super::files_from::ListedSources::new(&checked, &backup_opts)?;
+            let paths: Vec<_> = checked.into_iter().map(|(path, _)| path).collect();
+            Self::archive(repo, &backup_opts, ls, &source, snap, &paths)?;
+            return Ok((true, source_errors));
+        }
+
         let backup_stdin = PathList::from_string("-")?;
         let source = source
             .clone()
             .sanitize()
-            .with_context(|| format!("error sanitizing source=s\"{:?}\"", source))?
-            .merge();
+            .with_context(|| format!("error sanitizing backup sources {source}"))?;
 
         if source.len() == 1
                 // TODO: This check should not be done on PathList, but in the sources list directly
@@ -409,7 +472,7 @@ impl BackupCmd {
             )?;
             Self::archive(repo, &backup_opts, ls, &src, snap, &backup_path)?;
         };
-        Ok(())
+        Ok((true, 0))
     }
 
     pub fn archive<R>(
@@ -463,6 +526,10 @@ impl BackupCmd {
 
         // merge "backup" section from config file, if given
         self.merge(config.backup.clone());
+        let from_list = self.uses_files_from();
+        if from_list && self.stdin_command.is_some() {
+            bail!("backing up stdin cannot be combined with source lists");
+        }
 
         let hooks = self.hooks(&hooks, "source-specific-backup", &source);
 
@@ -483,10 +550,21 @@ impl BackupCmd {
 
         let mut snap = self.snap_opts.to_snapshot()?;
         snap.program_version = program_version();
-        hooks.use_with(|| {
-            Self::backup_source(&source, self.options, self.ls, backup_opts, &mut snap, repo)
+        let (backed_up, source_errors) = hooks.use_with(|| {
+            Self::backup_source(
+                &source,
+                from_list,
+                self.options,
+                self.ls,
+                backup_opts,
+                &mut snap,
+                repo,
+            )
         })?;
 
+        if !backed_up {
+            return Ok(source_errors);
+        }
         if self.ls {
             // no output here
         } else if config.global.progress_options.json_progress {
@@ -535,7 +613,7 @@ impl BackupCmd {
         }
 
         info!("backup of {source} done.");
-        Ok(snap.summary.as_ref().map_or(0, |s| s.error_count))
+        Ok(source_errors + snap.summary.as_ref().map_or(0, |s| s.error_count))
     }
 }
 

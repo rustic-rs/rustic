@@ -6035,6 +6035,7 @@ dependencies = [
  "futures",
  "globset",
  "human-panic",
+ "ignore",
  "include_dir",
  "indicatif",
  "insta",

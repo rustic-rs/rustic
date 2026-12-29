@@ -344,6 +344,111 @@ fn test_backup_and_restore_passes() -> TestResult<()> {
 }
 
 #[test]
+fn test_restore_never_keeps_type_conflicts_with_delete() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let src = temp_dir.path().join("source");
+    let dest = temp_dir.path().join("destination");
+    std::fs::create_dir_all(src.join("preserve-file"))?;
+    std::fs::write(src.join("preserve-file/child"), "snapshot child")?;
+    std::fs::write(src.join("preserve-directory"), "snapshot file")?;
+    std::fs::write(src.join("new"), "restore me")?;
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&src)
+        .args(["--as-path", "/"])
+        .assert()
+        .success();
+
+    std::fs::create_dir_all(dest.join("preserve-directory"))?;
+    std::fs::write(dest.join("preserve-file"), "local file")?;
+    std::fs::write(dest.join("preserve-directory/child"), "local child")?;
+    std::fs::write(dest.join("extra"), "unrelated")?;
+
+    rustic_runner(&temp_dir)?
+        .args(["restore", "latest"])
+        .arg(&dest)
+        .args(["--overwrite", "never", "--delete", "--verify"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("verified 1 files"));
+
+    assert_eq!(
+        std::fs::read_to_string(dest.join("preserve-file"))?,
+        "local file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest.join("preserve-directory/child"))?,
+        "local child"
+    );
+    assert_eq!(std::fs::read_to_string(dest.join("new"))?, "restore me");
+    assert!(!dest.join("extra").exists());
+
+    rustic_runner(&temp_dir)?
+        .arg("--dry-run")
+        .args(["restore", "latest"])
+        .arg(&dest)
+        .arg("--verify")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "--verify requires an actual restore",
+        ));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_restore_never_keeps_hardlink_members_and_special_paths() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let src = temp_dir.path().join("source");
+    let dest = temp_dir.path().join("destination");
+    std::fs::create_dir(&src)?;
+    std::fs::write(src.join("a"), "snapshot a")?;
+    std::fs::hard_link(src.join("a"), src.join("b"))?;
+    std::fs::hard_link(src.join("a"), src.join("c"))?;
+    std::fs::write(src.join("d"), "snapshot d")?;
+    std::fs::hard_link(src.join("d"), src.join("e"))?;
+    symlink("a", src.join("special"))?;
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&src)
+        .args(["--as-path", "/"])
+        .assert()
+        .success();
+
+    std::fs::create_dir(&dest)?;
+    for (name, content) in [
+        ("a", "local a"),
+        ("b", "local b"),
+        ("e", "local e"),
+        ("special", "local special"),
+    ] {
+        std::fs::write(dest.join(name), content)?;
+    }
+    rustic_runner(&temp_dir)?
+        .args(["restore", "latest"])
+        .arg(&dest)
+        .args(["--overwrite", "never", "--delete", "--verify"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("verified 2 files"));
+
+    for (name, content) in [
+        ("a", "local a"),
+        ("b", "local b"),
+        ("c", "snapshot a"),
+        ("d", "snapshot d"),
+        ("e", "local e"),
+        ("special", "local special"),
+    ] {
+        assert_eq!(std::fs::read_to_string(dest.join(name))?, content, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_ls_json_long_has_metadata() -> TestResult<()> {
     let temp_dir = setup()?;
     let backup = src_snapshot()?.into_path();

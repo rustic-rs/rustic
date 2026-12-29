@@ -1,5 +1,8 @@
 //! `restore` subcommand
 
+#[cfg(unix)]
+use std::path::Path;
+
 use crate::{
     Application, RUSTIC_APP, helpers::bytes_size_to_string, repository::IndexedRepo, status_err,
 };
@@ -8,7 +11,7 @@ use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::Result;
 use log::{debug, info};
 
-use rustic_core::{LocalDestination, LsOptions, RestoreOptions};
+use rustic_core::{LocalDestination, LsOptions, RestoreOptions, repofile::Node};
 
 use crate::filtering::SnapshotFilter;
 
@@ -55,12 +58,31 @@ impl Runnable for RestoreCmd {
 }
 
 impl RestoreCmd {
+    fn resolve_node(&self, repo: &IndexedRepo, filter: &SnapshotFilter) -> Result<Node> {
+        #[cfg(unix)]
+        if let Some((id, path)) = self.snap.split_once(':')
+            && let [drive, b':', b'\\' | b'/', ..] = path.as_bytes()
+            && drive.is_ascii_alphabetic()
+        {
+            let snapshot = repo.get_snapshot_from_str(id, |sn| filter.matches(sn))?;
+            let mut literal = repo.find_nodes_from_path([snapshot.tree], Path::new(path))?;
+            if let Some(node) = literal.nodes.pop() {
+                return Ok(node);
+            }
+
+            let drive = char::from(drive.to_ascii_uppercase());
+            let normalized = format!("/{drive}{}", path[2..].replace('\\', "/"));
+            return Ok(repo.node_from_path(snapshot.tree, Path::new(&normalized))?);
+        }
+
+        Ok(repo.node_from_snapshot_path(&self.snap, |sn| filter.matches(sn))?)
+    }
+
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
         let dry_run = config.global.dry_run;
 
-        let node =
-            repo.node_from_snapshot_path(&self.snap, |sn| config.snapshot_filter.matches(sn))?;
+        let node = self.resolve_node(&repo, &config.snapshot_filter)?;
 
         // for restore, always recurse into tree
         let mut ls_opts = self.ls_opts.clone();

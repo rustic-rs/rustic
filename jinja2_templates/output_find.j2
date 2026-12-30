@@ -1,0 +1,8 @@
+{% if kind == "group" %}
+
+searching in snapshots group {{ group }}...
+{% elif kind == "match" %}
+{{ prefix }}found in {{ id }} from {{ time }}{% if count %} (+{{ count }}){% endif %}
+{% else %}
+{% include "output_ls.j2" %}
+{% endif %}

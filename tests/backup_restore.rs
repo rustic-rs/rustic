@@ -50,6 +50,181 @@ fn setup() -> TestResult<TempDir> {
 }
 
 #[test]
+fn output_templates_streamed_and_json() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = temp_dir.path().join("source");
+    let templates = temp_dir.path().join("templates");
+    std::fs::create_dir(&source)?;
+    std::fs::create_dir(&templates)?;
+    std::fs::write(source.join("item"), "data")?;
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&source)
+        .assert()
+        .success();
+
+    std::fs::write(
+        templates.join("output_ls.j2"),
+        "{% if kind == 'entry' %}entry:{{ path }}{% else %}total:{{ files }}{% endif %}",
+    )?;
+    let output = rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["ls", "--recursive", "--summary", "latest"])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("entry:") && stdout.contains("item"));
+    assert!(stdout.contains("total:1"));
+
+    std::fs::write(templates.join("output_ls.j2"), "{% invalid %}")?;
+    let output = rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["ls", "--json", "latest"])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let _: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["ls", "latest"])
+        .assert()
+        .failure();
+    Ok(())
+}
+
+#[test]
+fn output_templates_long_listing_and_diff() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = temp_dir.path().join("source");
+    let templates = temp_dir.path().join("templates");
+    std::fs::create_dir(&source)?;
+    std::fs::create_dir(&templates)?;
+    std::fs::write(source.join("item"), "first")?;
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&source)
+        .assert()
+        .success();
+    rustic_runner(&temp_dir)?
+        .args(["ls", "--long", "--recursive", "latest"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("item"));
+    std::fs::write(source.join("item"), "second")?;
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&source)
+        .assert()
+        .success();
+    std::fs::write(
+        templates.join("output_diff.j2"),
+        "{% if kind == 'entry' %}change:{{ change }}:{{ path }}{% else %}files:{{ statistics.files.changed }}{% endif %}",
+    )?;
+    rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["diff", "latest~1", "latest"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("change:M:"))
+        .stdout(predicate::str::contains("files:1"));
+    Ok(())
+}
+
+#[test]
+fn output_templates_find_list_and_restore() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = temp_dir.path().join("source");
+    let templates = temp_dir.path().join("templates");
+    std::fs::create_dir(&source)?;
+    std::fs::create_dir(&templates)?;
+    std::fs::write(source.join("item"), "data")?;
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&source)
+        .assert()
+        .success();
+
+    rustic_runner(&temp_dir)?
+        .args(["find", "--glob", "item"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("found in"))
+        .stdout(predicate::str::contains("item"));
+    rustic_runner(&temp_dir)?
+        .args(["list", "snapshots"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty().not());
+    rustic_runner(&temp_dir)?
+        .args(["key", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("User"));
+    rustic_runner(&temp_dir)?
+        .args(["--dry-run", "rewrite", "latest"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Would have rewritten the following snapshots:",
+        ));
+    rustic_runner(&temp_dir)?
+        .args(["restore", "latest"])
+        .arg(temp_dir.path().join("restored-default"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Files:"))
+        .stdout(predicate::str::contains("restore done."));
+
+    std::fs::write(
+        templates.join("output_find.j2"),
+        "{% if kind == 'entry' %}found-path:{{ path }}{% else %}{{ kind }}{% endif %}",
+    )?;
+    rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["find", "--glob", "item"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("found-path:"))
+        .stdout(predicate::str::contains("item"));
+
+    std::fs::write(templates.join("output_list.j2"), "{{ kind }}:{{ id }}")?;
+    rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["list", "snapshots"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("snapshots:"));
+
+    std::fs::write(
+        templates.join("output_restore.j2"),
+        "{% if kind == 'summary' %}restore-files:{{ files_restore }}{% else %}complete{% endif %}",
+    )?;
+    rustic_runner(&temp_dir)?
+        .arg("--template-path")
+        .arg(&templates)
+        .args(["restore", "latest"])
+        .arg(temp_dir.path().join("restored"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("restore-files:1"))
+        .stdout(predicate::str::contains("complete"));
+    Ok(())
+}
+
+#[test]
 fn test_backup_and_check_passes() -> TestResult<()> {
     let temp_dir = setup()?;
     let backup = src_snapshot()?.into_path();

@@ -7,7 +7,9 @@ use clap::Subcommand;
 use crate::{
     RUSTIC_APP,
     application::constants::{RUSTIC_CONFIG_DOCS_URL, RUSTIC_DEV_DOCS_URL, RUSTIC_DOCS_URL},
+    jinja::OutputTemplate,
 };
+use minijinja::context;
 
 #[derive(Command, Debug, Clone, Copy, Default, Subcommand, Runnable)]
 enum DocsTypeSubcommand {
@@ -38,21 +40,17 @@ impl Runnable for DocsCmd {
 
 impl DocsCmd {
     fn inner_run(&self) -> Result<()> {
-        match self.cmd {
+        let (kind, url) = match self.cmd {
             // Default to user docs if no subcommand is provided
-            Some(DocsTypeSubcommand::User) | None => {
-                println!("Opening the user documentation at {RUSTIC_DOCS_URL}");
-                open::that(RUSTIC_DOCS_URL)?;
-            }
-            Some(DocsTypeSubcommand::Dev) => {
-                println!("Opening the development documentation at {RUSTIC_DEV_DOCS_URL}");
-                open::that(RUSTIC_DEV_DOCS_URL)?;
-            }
-            Some(DocsTypeSubcommand::Config) => {
-                println!("Opening the configuration documentation at {RUSTIC_CONFIG_DOCS_URL}");
-                open::that(RUSTIC_CONFIG_DOCS_URL)?;
-            }
-        }
+            Some(DocsTypeSubcommand::User) | None => ("user", RUSTIC_DOCS_URL),
+            Some(DocsTypeSubcommand::Dev) => ("development", RUSTIC_DEV_DOCS_URL),
+            Some(DocsTypeSubcommand::Config) => ("configuration", RUSTIC_CONFIG_DOCS_URL),
+        };
+        println!(
+            "{}",
+            OutputTemplate::new("output_docs.j2")?.render(context!(kind => kind, url => url))?
+        );
+        open::that(url)?;
 
         Ok(())
     }

@@ -2,10 +2,11 @@
 
 use std::num::NonZero;
 
-use crate::{Application, RUSTIC_APP, repository::OpenRepo, status_err};
+use crate::{Application, RUSTIC_APP, jinja::OutputTemplate, repository::OpenRepo, status_err};
 
 use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::{Result, bail};
+use minijinja::context;
 
 use rustic_core::repofile::{IndexFile, IndexId, KeyId, PackId, SnapshotId};
 
@@ -33,6 +34,7 @@ impl Runnable for ListCmd {
 impl ListCmd {
     fn inner_run(&self, repo: OpenRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
+        let template = OutputTemplate::new("output_list.j2")?;
         match self.tpe.as_str() {
             // special treatment for listing blobs: read the index and display it
             "blobs" | "indexpacks" | "indexcontent" => {
@@ -42,30 +44,27 @@ impl ListCmd {
                         match self.tpe.as_str() {
                             "blobs" => {
                                 for blob in pack.blobs {
-                                    println!("{:?} {:?}", blob.tpe, blob.id);
+                                    println!("{}", template.render(context!(
+                                        kind => "blobs", blob_type => format!("{:?}", blob.tpe),
+                                        id => format!("{:?}", blob.id)
+                                    ))?);
                                 }
                             }
                             "indexcontent" => {
                                 for blob in pack.blobs {
-                                    println!(
-                                        "{:?} {:?} {:?} {} {}",
-                                        blob.tpe,
-                                        blob.id,
-                                        pack.id,
-                                        blob.location.length,
-                                        blob.location.uncompressed_length.map_or(0, NonZero::get)
-                                    );
+                                    println!("{}", template.render(context!(
+                                        kind => "indexcontent", blob_type => format!("{:?}", blob.tpe),
+                                        id => format!("{:?}", blob.id), pack_id => format!("{:?}", pack.id),
+                                        length => blob.location.length,
+                                        uncompressed_length => blob.location.uncompressed_length.map_or(0, NonZero::get)
+                                    ))?);
                                 }
                             }
-                            "indexpacks" => println!(
-                                "{:?} {:?} {} {}",
-                                pack.blob_type(),
-                                pack.id,
-                                pack.pack_size(),
-                                pack.time.map_or_else(String::new, |time| config
-                                    .global
-                                    .format_timestamp(time))
-                            ),
+                            "indexpacks" => println!("{}", template.render(context!(
+                                kind => "indexpacks", blob_type => format!("{:?}", pack.blob_type()),
+                                id => format!("{:?}", pack.id), size => pack.pack_size(),
+                                time => pack.time.map_or_else(String::new, |time| config.global.format_timestamp(time))
+                            ))?),
                             t => {
                                 bail!("invalid type: {}", t);
                             }
@@ -75,22 +74,34 @@ impl ListCmd {
             }
             "index" => {
                 for id in repo.list::<IndexId>()? {
-                    println!("{id:?}");
+                    println!(
+                        "{}",
+                        template.render(context!(kind => "index", id => format!("{id:?}")))?
+                    );
                 }
             }
             "packs" => {
                 for id in repo.list::<PackId>()? {
-                    println!("{id:?}");
+                    println!(
+                        "{}",
+                        template.render(context!(kind => "packs", id => format!("{id:?}")))?
+                    );
                 }
             }
             "snapshots" => {
                 for id in repo.list::<SnapshotId>()? {
-                    println!("{id:?}");
+                    println!(
+                        "{}",
+                        template.render(context!(kind => "snapshots", id => format!("{id:?}")))?
+                    );
                 }
             }
             "keys" => {
                 for id in repo.list::<KeyId>()? {
-                    println!("{id:?}");
+                    println!(
+                        "{}",
+                        template.render(context!(kind => "keys", id => format!("{id:?}")))?
+                    );
                 }
             }
             t => {

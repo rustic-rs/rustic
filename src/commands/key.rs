@@ -147,7 +147,7 @@ impl ListCmd {
             })
             .filter_map(Result::ok);
 
-        let output = output_key(keys, used_key)?;
+        let output = output_key(keys, used_key, false)?;
         println!("{output}");
         Ok(())
     }
@@ -195,8 +195,7 @@ impl RemoveCmd {
                 }
             })
             .filter_map(Result::ok);
-        println!("would have removed the following keys:");
-        let output = output_key(keys, &None)?;
+        let output = output_key(keys, &None, true)?;
         println!("{output}");
         Ok(())
     }

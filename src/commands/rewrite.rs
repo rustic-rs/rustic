@@ -101,7 +101,6 @@ impl RewriteCmd {
     fn output(&self, snaps: Vec<SnapshotFile>) -> Result<()> {
         let config = RUSTIC_APP.config();
         if config.global.dry_run {
-            println!("Would have rewritten the following snapshots:");
             let output = output_rewrite(&snaps)?;
             println!("{output}");
         } else {

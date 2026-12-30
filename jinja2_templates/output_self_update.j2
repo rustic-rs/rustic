@@ -1,0 +1,9 @@
+{% if kind == "unavailable" %}
+no version available
+{% elif kind == "newer" %}
+Your rustic version {{ current_version }} is newer than the stable version {{ upstream_version }} on upstream!
+{% elif kind == "current" %}
+rustic version {{ current_version }} is up-to-date!
+{% elif kind == "updated" %}
+rustic version has been updated to: {{ version }}
+{% endif %}

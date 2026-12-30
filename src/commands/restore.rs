@@ -1,12 +1,14 @@
 //! `restore` subcommand
 
 use crate::{
-    Application, RUSTIC_APP, helpers::bytes_size_to_string, repository::IndexedRepo, status_err,
+    Application, RUSTIC_APP, helpers::bytes_size_to_string, jinja::OutputTemplate,
+    repository::IndexedRepo, status_err,
 };
 
 use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::Result;
 use log::{debug, info};
+use minijinja::context;
 
 use rustic_core::{LocalDestination, LsOptions, RestoreOptions};
 
@@ -58,6 +60,7 @@ impl RestoreCmd {
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let config = RUSTIC_APP.config();
         let dry_run = config.global.dry_run;
+        let template = OutputTemplate::new("output_restore.j2")?;
 
         let node =
             repo.node_from_snapshot_path(&self.snap, |sn| config.snapshot_filter.matches(sn))?;
@@ -72,15 +75,14 @@ impl RestoreCmd {
         let restore_infos = repo.prepare_restore(&self.opts, ls, &dest, dry_run)?;
 
         let fs = restore_infos.stats.files;
-        println!(
-            "Files:  {} to restore, {} unchanged, {} verified, {} to modify, {} additional",
-            fs.restore, fs.unchanged, fs.verified, fs.modify, fs.additional
-        );
         let ds = restore_infos.stats.dirs;
-        println!(
-            "Dirs:   {} to restore, {} to modify, {} additional",
-            ds.restore, ds.modify, ds.additional
-        );
+        println!("{}", template.render(context!(
+            kind => "summary", files_restore => fs.restore, files_unchanged => fs.unchanged,
+            files_verified => fs.verified, files_modify => fs.modify, files_additional => fs.additional,
+            dirs_restore => ds.restore, dirs_modify => ds.modify, dirs_additional => ds.additional,
+            restore_size => restore_infos.restore_size, matched_size => restore_infos.matched_size,
+            dry_run => dry_run
+        ))?);
 
         info!(
             "total restore size: {}",
@@ -104,7 +106,7 @@ impl RestoreCmd {
 
             let ls = repo.ls(&node, &ls_opts)?;
             repo.restore(restore_infos, &self.opts, ls, &dest)?;
-            println!("restore done.");
+            println!("{}", template.render(context!(kind => "done"))?);
         } else {
             debug!(
                 "--dry-run is without warmup, --dry-run --dry-run-warmup also issues the warmup script."

@@ -3,6 +3,7 @@
 use crate::commands::program_version;
 use crate::{
     Application, RUSTIC_APP,
+    jinja::OutputTemplate,
     repository::{OpenRepo, get_snapots_from_ids},
     status_err,
 };
@@ -10,6 +11,7 @@ use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::Result;
 use jiff::ZonedDateTime;
 use log::info;
+use minijinja::{context, value::Serde};
 
 use rustic_core::{SnapshotOptions, last_modified_node, repofile::SnapshotFile};
 
@@ -55,7 +57,12 @@ impl MergeCmd {
 
         // Handle dry-run mode
         if config.global.dry_run {
-            println!("would have modified the following snapshots:\n {snapshots:?}");
+            println!(
+                "{}",
+                OutputTemplate::new("output_merge.j2")?.render(context!(
+                    snapshots => Serde(&snapshots), snapshots_debug => format!("{snapshots:?}")
+                ))?
+            );
             return Ok(());
         }
 

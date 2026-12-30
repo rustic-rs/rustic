@@ -1,4 +1,7 @@
 {# Template for key output - used in `key` command -#}
+{% if dry_run %}
+would have removed the following keys:
+{% endif %}
 {% filter table %}
 {# print header of the table #}
 ID | User | Host | Created

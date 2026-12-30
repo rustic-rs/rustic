@@ -1,11 +1,13 @@
 //! `diff` subcommand
 
-use crate::{Application, RUSTIC_APP, repository::IndexedRepo, status_err};
+use crate::{Application, RUSTIC_APP, jinja::OutputTemplate, repository::IndexedRepo, status_err};
 
 use abscissa_core::{Command, Runnable, Shutdown};
 use clap::ValueHint;
 use itertools::{EitherOrBoth, Itertools};
 use log::{debug, info};
+use minijinja::{context, value::Serde};
+use serde::Serialize;
 
 use std::{
     cmp::Ordering,
@@ -397,7 +399,7 @@ impl Display for NodeDiff {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub struct DiffTypeStatistic {
     pub identical: usize,
     pub added: usize,
@@ -433,7 +435,7 @@ impl Display for DiffTypeStatistic {
 }
 
 /// Statistics about the differences listed with the [`DiffCmd`] command
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub struct DiffStatistics {
     pub files: DiffTypeStatistic,
     pub dirs: DiffTypeStatistic,
@@ -501,6 +503,7 @@ fn diff(
     file_identical: impl Fn(&Path, &Node, &Node) -> Result<bool>,
     metadata: bool,
 ) -> Result<()> {
+    let template = OutputTemplate::new("output_diff.j2")?;
     let compare_streamer = tree_streamer1.merge_join_by(tree_streamer2, |left, right| {
         let Ok(left) = left else {
             return Ordering::Less;
@@ -543,12 +546,20 @@ fn diff(
         }
 
         if !diff.is_identical() {
-            println!("{diff}    {path:?}");
+            println!("{}", template.render(context!(
+                kind => "entry", change => diff.to_string(), path => path.to_string_lossy(),
+                quoted_path => format!("{path:?}"), before => Serde(&node1), after => Serde(&node2)
+            ))?);
         }
         diff_statistics.apply(diff);
     }
 
-    println!("{diff_statistics}");
+    println!(
+        "{}",
+        template.render(context!(
+            kind => "summary", statistics => Serde(&diff_statistics)
+        ))?
+    );
     Ok(())
 }
 
@@ -557,6 +568,7 @@ fn diff_identical(
     mut tree_streamer2: impl Iterator<Item = RusticResult<(PathBuf, Node)>>,
     file_identical: impl Fn(&Path, &Node, &Node) -> Result<bool>,
 ) -> Result<()> {
+    let template = OutputTemplate::new("output_diff.j2")?;
     let mut item1 = tree_streamer1.next().transpose()?;
     let mut item2 = tree_streamer2.next().transpose()?;
 
@@ -597,7 +609,10 @@ fn diff_identical(
                     debug!("checking {}", path.display());
                     checked += 1;
                     if !file_identical(path, node1, node2)? {
-                        println!("M    {path:?}");
+                        println!("{}", template.render(context!(
+                            kind => "entry", change => "M", path => path.to_string_lossy(),
+                            quoted_path => format!("{path:?}"), before => Serde(node1), after => Serde(node2)
+                        ))?);
                     }
                 } else {
                     debug!("not checking {}: metadata changed", path.display());
@@ -607,6 +622,9 @@ fn diff_identical(
             }
         }
     }
-    println!("checked {checked} files.");
+    println!(
+        "{}",
+        template.render(context!(kind => "checked", checked => checked))?
+    );
     Ok(())
 }

@@ -8,13 +8,15 @@ use std::{
 #[cfg(feature = "tui")]
 use crate::commands::tui;
 use crate::{
-    Application, RUSTIC_APP, commands::diff::arg_to_snap_path, repository::IndexedRepo, status_err,
+    Application, RUSTIC_APP, commands::diff::arg_to_snap_path, jinja::OutputTemplate,
+    repository::IndexedRepo, status_err,
 };
 
 use abscissa_core::{Command, Runnable, Shutdown};
 use anyhow::Result;
 
 use derive_more::Add;
+use minijinja::{context, value::Serde};
 use rustic_core::{
     Excludes, LocalSource, LocalSourceFilterOptions, LocalSourceSaveOptions, LsOptions,
     ProgressType, ReadSource, ReadSourceEntry, RusticResult,
@@ -239,6 +241,11 @@ impl LsCmd {
         tree_streamer: impl Iterator<Item = RusticResult<(PathBuf, Node)>>,
     ) -> Result<()> {
         let mut summary = Summary::default();
+        let template = if self.json {
+            None
+        } else {
+            Some(OutputTemplate::new("output_ls.j2")?)
+        };
 
         if self.json {
             print!("[");
@@ -263,9 +270,15 @@ impl LsCmd {
                     print!("{}", serde_json::to_string(&path)?);
                 }
             } else if self.long {
-                print_node(&node, &path, self.numeric_id);
+                print_node(template.as_ref().unwrap(), &node, &path, self.numeric_id)?;
             } else {
-                println!("{}", path.display());
+                println!(
+                    "{}",
+                    template.as_ref().unwrap().render(context!(
+                        kind => "entry", path => path.to_string_lossy(), long => false,
+                        node => Serde(&node)
+                    ))?
+                );
             }
             first_item = false;
         }
@@ -275,10 +288,9 @@ impl LsCmd {
         }
 
         if self.summary {
-            println!(
-                "total: {} dirs, {} files, {} bytes",
-                summary.dirs, summary.files, summary.size
-            );
+            println!("{}", template.as_ref().unwrap().render(context!(
+                kind => "summary", dirs => summary.dirs, files => summary.files, size => summary.size
+            ))?);
         }
         Ok(())
     }
@@ -300,29 +312,38 @@ struct JsonEntry<'a> {
 ///
 /// * `node` - the node to print
 /// * `path` - the path of the node
-pub fn print_node(node: &Node, path: &Path, numeric_uid_gid: bool) {
-    println!(
-        "{:>10} {:>8} {:>8} {:>9} {:>17} {path:?} {}",
-        node.mode_str(),
-        if numeric_uid_gid {
-            node.meta.uid.map(|uid| uid.to_string())
-        } else {
-            node.meta.user.clone()
-        }
-        .unwrap_or_else(|| "?".to_string()),
-        if numeric_uid_gid {
-            node.meta.gid.map(|uid| uid.to_string())
-        } else {
-            node.meta.group.clone()
-        }
-        .unwrap_or_else(|| "?".to_string()),
-        node.meta.size,
-        node.meta.mtime.map_or_else(
-            || "?".to_string(),
-            |t| t.strftime("%_d %b %Y %H:%M").to_string()
-        ),
-        node.link_str(),
+pub(crate) fn print_node(
+    template: &OutputTemplate,
+    node: &Node,
+    path: &Path,
+    numeric_uid_gid: bool,
+) -> Result<()> {
+    let user = if numeric_uid_gid {
+        node.meta.uid.map(|uid| uid.to_string())
+    } else {
+        node.meta.user.clone()
+    }
+    .unwrap_or_else(|| "?".to_string());
+    let group = if numeric_uid_gid {
+        node.meta.gid.map(|uid| uid.to_string())
+    } else {
+        node.meta.group.clone()
+    }
+    .unwrap_or_else(|| "?".to_string());
+    let mtime = node.meta.mtime.map_or_else(
+        || "?".to_string(),
+        |t| t.strftime("%_d %b %Y %H:%M").to_string(),
     );
+    println!(
+        "{}",
+        template.render(context!(
+            kind => "entry", long => true, path => path.to_string_lossy(),
+            quoted_path => format!("{path:?}"), node => Serde(node), mode => node.mode_str(),
+            user => user, group => group, size => node.meta.size, mtime => mtime,
+            link => node.link_str(), numeric_id => numeric_uid_gid
+        ))?
+    );
+    Ok(())
 }
 
 /// Convert permissions into readable format

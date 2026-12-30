@@ -162,7 +162,7 @@ pub(crate) fn render_profile(
     })
 }
 
-fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {
+fn output_environment() -> Environment<'static> {
     let config = RUSTIC_APP.config();
     let mut env = Environment::new();
     env.set_debug(true);
@@ -204,7 +204,28 @@ fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {
         Ok(None)
     });
 
-    Ok(env.get_template(template)?.render(value)?)
+    env
+}
+
+fn render_jinja(template: &str, value: impl Into<Value>) -> Result<String> {
+    Ok(output_environment().get_template(template)?.render(value)?)
+}
+
+pub(crate) struct OutputTemplate {
+    env: Environment<'static>,
+    name: &'static str,
+}
+
+impl OutputTemplate {
+    pub(crate) fn new(name: &'static str) -> Result<Self> {
+        let env = output_environment();
+        _ = env.get_template(name)?;
+        Ok(Self { env, name })
+    }
+
+    pub(crate) fn render(&self, value: impl Into<Value>) -> Result<String> {
+        Ok(self.env.get_template(self.name)?.render(value)?)
+    }
 }
 
 pub fn output_snapshots(groups: &Vec<Group<SnapshotFile>>, opts: &SnapshotCmd) -> Result<String> {
@@ -236,10 +257,11 @@ pub fn output_rewrite(snaps: &Vec<SnapshotFile>) -> Result<String> {
 pub fn output_key(
     keys: impl Iterator<Item = (KeyId, KeyFile)>,
     used_key: &Option<KeyId>,
+    dry_run: bool,
 ) -> Result<String> {
     render_jinja(
         "output_key.j2",
-        context!(keys => Value::from_iter(keys.map(Serde)), used_key => Serde(used_key)),
+        context!(keys => Value::from_iter(keys.map(Serde)), used_key => Serde(used_key), dry_run => dry_run),
     )
 }
 

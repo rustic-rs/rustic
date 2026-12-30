@@ -4,7 +4,11 @@ use crate::{Application, RUSTIC_APP};
 
 use abscissa_core::{Command, Runnable, Shutdown, status_err};
 
+#[cfg(feature = "self-update")]
+use crate::jinja::OutputTemplate;
 use anyhow::Result;
+#[cfg(feature = "self-update")]
+use minijinja::context;
 
 /// `self-update` subcommand
 #[derive(clap::Parser, Command, Debug)]
@@ -26,6 +30,7 @@ impl Runnable for SelfUpdateCmd {
 impl SelfUpdateCmd {
     #[cfg(feature = "self-update")]
     fn inner_run(&self) -> Result<()> {
+        let template = OutputTemplate::new("output_self_update.j2")?;
         let current_version = semver::Version::parse(self_update::cargo_crate_version!())?;
 
         let release = self_update::backends::github::Update::configure()
@@ -39,7 +44,7 @@ impl SelfUpdateCmd {
 
         let latest_release = release.get_latest_release()?;
         let Some(latest_release) = latest_release.latest() else {
-            println!("no version available");
+            println!("{}", template.render(context!(kind => "unavailable"))?);
             return Ok(());
         };
 
@@ -47,18 +52,24 @@ impl SelfUpdateCmd {
 
         match current_version.cmp(&upstream_version) {
             std::cmp::Ordering::Greater => {
-                println!(
-                    "Your rustic version {current_version} is newer than the stable version {upstream_version} on upstream!"
-                );
+                println!("{}", template.render(context!(kind => "newer", current_version => current_version.to_string(), upstream_version => upstream_version.to_string()))?);
             }
             std::cmp::Ordering::Equal => {
-                println!("rustic version {current_version} is up-to-date!");
+                println!(
+                    "{}",
+                    template.render(
+                        context!(kind => "current", current_version => current_version.to_string())
+                    )?
+                );
             }
             std::cmp::Ordering::Less => {
                 let status = release.update()?;
 
                 if let self_update::VersionStatus::Updated(str) = status {
-                    println!("rustic version has been updated to: {str}");
+                    println!(
+                        "{}",
+                        template.render(context!(kind => "updated", version => str))?
+                    );
                 }
             }
         }

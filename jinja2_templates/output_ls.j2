@@ -1,0 +1,7 @@
+{% if kind == "summary" %}
+total: {{ dirs }} dirs, {{ files }} files, {{ size }} bytes
+{% elif long %}
+{{ "%10s %8s %8s %9s %17s %s %s" | format(mode, user, group, size, mtime, quoted_path, link) }}
+{% else %}
+{{ path }}
+{% endif %}

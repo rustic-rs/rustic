@@ -1,0 +1,13 @@
+{% macro statistic(name, stats) %}
+{% if stats.identical + stats.added + stats.removed + stats.changed + stats.metadata_changed %}
+{{ name }}: {{ stats.identical }} =, {{ stats.added }} +, {{ stats.removed }} -, {{ stats.changed }} M, {{ stats.metadata_changed }} U
+{% endif %}
+{% endmacro %}
+{% if kind == "entry" %}
+{{ change }}    {{ quoted_path }}
+{% elif kind == "checked" %}
+checked {{ checked }} files.
+{% else %}
+{{ statistic("Files   ", statistics.files) }}{{ statistic("Dirs    ", statistics.dirs) }}{{ statistic("Symlinks", statistics.symlinks) }}{{ statistic("Others  ", statistics.others) }}{% if statistics.node_type_changed %}NodeType:	{{ statistics.node_type_changed }} changed
+{% endif %}
+{% endif %}

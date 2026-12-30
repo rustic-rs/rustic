@@ -1,0 +1,9 @@
+{% if kind == "blobs" %}
+{{ blob_type }} {{ id }}
+{% elif kind == "indexcontent" %}
+{{ blob_type }} {{ id }} {{ pack_id }} {{ length }} {{ uncompressed_length }}
+{% elif kind == "indexpacks" %}
+{{ blob_type }} {{ id }} {{ size }} {{ time }}
+{% else %}
+{{ id }}
+{% endif %}

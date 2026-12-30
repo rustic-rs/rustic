@@ -1,10 +1,11 @@
 //! `config` subcommand
 
-use crate::{Application, RUSTIC_APP, status_err};
+use crate::{Application, RUSTIC_APP, jinja::OutputTemplate, status_err};
 
 use abscissa_core::{Command, Runnable, Shutdown};
 
 use anyhow::{Result, bail};
+use minijinja::context;
 
 use rustic_core::ConfigOptions;
 
@@ -34,15 +35,12 @@ impl ConfigCmd {
             bail!("cannot modify config in dry-run mode!",);
         }
 
+        let template = OutputTemplate::new("output_config.j2")?;
         let changed = config
             .repository
             .run_open(|mut repo| Ok(repo.apply_config(&self.config_opts)?))?;
 
-        if changed {
-            println!("saved new config");
-        } else {
-            println!("config is unchanged");
-        }
+        println!("{}", template.render(context!(changed => changed))?);
 
         Ok(())
     }

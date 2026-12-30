@@ -1,0 +1,6 @@
+{% if kind == "summary" %}
+Files:  {{ files_restore }} to restore, {{ files_unchanged }} unchanged, {{ files_verified }} verified, {{ files_modify }} to modify, {{ files_additional }} additional
+Dirs:   {{ dirs_restore }} to restore, {{ dirs_modify }} to modify, {{ dirs_additional }} additional
+{% else %}
+restore done.
+{% endif %}

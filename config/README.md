@@ -116,6 +116,25 @@ If you want to contribute your own configuration, please
 | prometheus-pass        | Password to authenticate to the Prometheus Push Gateway                                            | Not set            | "secret"                 | RUSTIC_PROMETHEUS_PASS                           | --prometheus-pass        |
 | opentelemetry          | OpenTelemetry metrics endpoint (HTTP Protobuf)                                                     | Not set            | "http://otel/v1/metrics" | RUSTIC_OTEL, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT | --opentelemetry          |
 
+### Output templates
+
+`template-path` overrides files in the built-in `jinja2_templates` directory.
+Raw output, JSON, generated completions and configuration files are not
+rendered through output templates. Templates for streaming commands are
+rendered once per event, rather than once for the complete result:
+
+| Template | Events and context |
+| --- | --- |
+| `output_ls.j2` | `entry`: `path`, `node`, `long`, and, for long listings, `quoted_path`, `mode`, `user`, `group`, `size`, `mtime`, `link`, `numeric_id`; `summary`: `dirs`, `files`, `size` |
+| `output_find.j2` | `group`: `group`; `match`: `prefix`, `id`, `time`, `count`; `entry`: long-listing fields as in `output_ls.j2` |
+| `output_diff.j2` | `entry`: `change`, `path`, `quoted_path`, `before`, `after`; `summary`: `statistics`; `checked`: `checked` |
+| `output_list.j2` | `kind` is the requested list type; fields depend on that type (`id`, `blob_type`, `pack_id`, `length`, `uncompressed_length`, `size`, `time`) |
+| `output_restore.j2` | `summary`: `files_restore`, `files_unchanged`, `files_verified`, `files_modify`, `files_additional`, `dirs_restore`, `dirs_modify`, `dirs_additional`, `restore_size`, `matched_size`, `dry_run`; `done` |
+
+Each event has a `kind` field. See the built-in templates for the remaining
+commands and their context fields. Rendering errors cause the command to fail;
+streamed output may already have been written.
+
 ### Global Hooks `[global.hooks]`
 
 These external commands are run before and after each commands, respectively.

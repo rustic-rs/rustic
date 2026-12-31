@@ -446,20 +446,21 @@ impl<'a> Draw for Ls<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use flate2::read::GzDecoder;
     use rustic_backend::BackendOptions;
     use rustic_core::{
-        Credentials, NoProgressBars, Repository, RepositoryOptions,
-        repofile::{Metadata, NodeType},
+        BackupOptions, Credentials, NoProgressBars, PathList, Repository, RepositoryOptions,
+        repofile::{Metadata, NodeType, SnapshotFile},
     };
     use std::ffi::OsStr;
     use std::fs::File;
+    use std::time::{Duration, UNIX_EPOCH};
     use tar::Archive;
     use tempfile::tempdir;
 
-    fn get_test_repo() -> (tempfile::TempDir, IndexedRepo) {
+    pub(in crate::commands::tui) fn get_test_repo() -> (tempfile::TempDir, IndexedRepo) {
         let dir = tempdir().unwrap();
         let path = Path::new("tests/repository-fixtures/rustic-repo.tar.gz")
             .canonicalize()
@@ -481,6 +482,27 @@ mod tests {
             .unwrap();
         let indexed = open.to_indexed().unwrap();
         (dir, indexed)
+    }
+
+    /// Two snapshots of `/data/a`, which only differ in the modification time of the file
+    pub(in crate::commands::tui) fn get_repo_with_metadata_change()
+    -> (tempfile::TempDir, IndexedRepo, Vec<SnapshotFile>) {
+        let (dir, repo) = get_test_repo();
+        let source = dir.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        let file = File::create(source.join("a")).unwrap();
+        let mut opts = BackupOptions::default();
+        opts.as_path = Some("/data".into());
+        let paths = PathList::from_string(source.to_str().unwrap()).unwrap();
+        let snapshots = [1_000, 2_000]
+            .into_iter()
+            .map(|seconds| {
+                file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+                    .unwrap();
+                repo.backup(&opts, &paths, SnapshotFile::default()).unwrap()
+            })
+            .collect();
+        (dir, repo.to_indexed().unwrap(), snapshots)
     }
 
     #[test]

@@ -277,7 +277,8 @@ impl<'a> Diff<'a> {
         let old_selection = if self.tree.nodes.is_empty() {
             None
         } else {
-            Some(self.table.widget.selected().unwrap_or_default())
+            let last = self.tree.nodes.len() - 1;
+            Some(self.table.widget.selected().unwrap_or_default().min(last))
         };
         let mut rows = Vec::new();
         for node in &self.tree.nodes {
@@ -363,14 +364,21 @@ impl<'a> Diff<'a> {
         }
     }
 
-    pub fn toggle_ignore_metadata(&mut self) {
+    pub fn is_empty(&self) -> bool {
+        self.tree.nodes.is_empty()
+    }
+
+    pub fn toggle_ignore_metadata(&mut self) -> Result<()> {
         self.ignore_metadata = !self.ignore_metadata;
-        self.update_table();
+        self.reload()
     }
 
     pub fn toggle_ignore_identical(&mut self) -> Result<()> {
         self.ignore_identical = !self.ignore_identical;
+        self.reload()
+    }
 
+    fn reload(&mut self) -> Result<()> {
         let mut tree = DiffTree::from_node(self.repo, &self.node)?;
         tree.nodes.retain(|node| self.show_node(node));
         self.tree = tree;
@@ -476,7 +484,7 @@ impl<'a> ProcessEvent for Diff<'a> {
                         self.current_screen =
                             CurrentScreen::ShowHelp(popup_text("help", HELP_TEXT.into()));
                     }
-                    Char('m') => self.toggle_ignore_metadata(),
+                    Char('m') => self.toggle_ignore_metadata()?,
                     Char('d') => self.toggle_ignore_identical()?,
                     Char('s') => {
                         self.current_screen =
@@ -543,6 +551,26 @@ impl<'a> Draw for Diff<'a> {
             CurrentScreen::PromptExit(popup) | CurrentScreen::PromptLeave(popup) => {
                 popup.draw(area, f);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::tui::ls::tests::get_repo_with_metadata_change;
+
+    #[test]
+    fn toggling_metadata_updates_the_shown_entries() {
+        let (_dir, repo, snapshots) = get_repo_with_metadata_change();
+        let [old, new] = snapshots.try_into().unwrap();
+        let summary_map = SummaryMap::default();
+        let mut app = Diff::new(&repo, old, new, "/data", "/data", summary_map).unwrap();
+        assert!(app.is_empty());
+
+        for shown in [1, 0] {
+            _ = app.input(Event::Key(KeyCode::Char('m').into())).unwrap();
+            assert_eq!(app.tree.nodes.len(), shown);
         }
     }
 }

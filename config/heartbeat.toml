@@ -1,0 +1,29 @@
+# rustic config file to report backups to a heartbeat monitor (dead man's switch)
+#
+# backup usage: "rustic -P heartbeat backup"
+#
+# A heartbeat monitor alerts you when a scheduled backup stops reporting,
+# hangs or fails. Any Healthchecks.io-compatible ping URL works, e.g.
+# https://hc-ping.com/<uuid> (Healthchecks.io) or
+# https://heartbell.dev/p/<uuid> (https://heartbell.dev/?ref=rustic-config).
+#
+# on-failure = "warn": an unreachable monitor never fails the backup.
+#
+[repository]
+repository = "/tmp/rustic"
+password = "secret"
+no-cache = true # no cache needed for local repository
+
+[backup.hooks]
+run-before = [
+  { command = "curl", args = ["-fsS", "-m", "10", "--retry", "3", "https://hc-ping.com/<uuid>/start"], on-failure = "warn" },
+]
+run-after = [
+  { command = "curl", args = ["-fsS", "-m", "10", "--retry", "3", "https://hc-ping.com/<uuid>"], on-failure = "warn" },
+]
+run-failed = [
+  { command = "curl", args = ["-fsS", "-m", "10", "--retry", "3", "https://hc-ping.com/<uuid>/fail"], on-failure = "warn" },
+]
+
+[[backup.snapshots]]
+sources = ["/home"]

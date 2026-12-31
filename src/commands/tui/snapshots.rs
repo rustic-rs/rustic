@@ -19,6 +19,7 @@ use crate::{
         snapshots::snap_to_table,
         tui::{
             diff::{Diff, DiffResult},
+            history::{History, HistoryResult},
             ls::{Ls, LsResult},
             summary::StatisticsBuilder,
             tree::{Tree, TreeIterItem, TreeNode},
@@ -47,6 +48,7 @@ enum CurrentScreen<'a> {
     PromptExit(PopUpPrompt),
     Dir(Box<Ls<'a>>),
     Diff(Box<Diff<'a>>),
+    History(Box<History<'a>>),
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +154,7 @@ Commands applied to marked snapshot(s) (selected if none marked):
        d : set description for snapshot(s)
   Ctrl-d : remove description for snapshot(s)
        D : diff snapshots if 2 snapshots are selected or with parent
+       h : browse versions of files over the snapshots (selected group if none marked)
        S : compute information for snapshot(s) and show summary
        t : add tag(s) for snapshot(s)
   Ctrl-t : remove all tags for snapshot(s)
@@ -620,6 +623,35 @@ impl<'a> Snapshots<'a> {
         }
     }
 
+    /// The marked snapshots or, if there are none, those shown in the group of the selected snapshot
+    fn history_snapshots(&self) -> Vec<SnapshotFile> {
+        let group = |idx: usize| SnapshotGroup::from_snapshot(&self.snapshots[idx], self.group_by);
+        let snapshots: Vec<_> = if self.has_mark() {
+            (0..self.snapshots.len())
+                .filter(|idx| self.snaps_status[*idx].marked)
+                .collect()
+        } else {
+            let selected = self.snap_idx().first().map(|idx| group(*idx));
+            self.filtered_snapshots
+                .iter()
+                .copied()
+                .filter(|idx| Some(group(*idx)) == selected)
+                .collect()
+        };
+        snapshots
+            .into_iter()
+            .map(|idx| self.snapshots[idx].clone())
+            .collect()
+    }
+
+    pub fn history(&self) -> Result<Option<History<'a>>> {
+        let snapshots = self.history_snapshots();
+        if snapshots.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(History::new(self.repo, snapshots, None)?))
+    }
+
     pub fn count_marked_snaps(&self) -> usize {
         self.snaps_status.iter().filter(|s| s.marked).count()
     }
@@ -928,6 +960,19 @@ impl<'a> ProcessEvent for Snapshots<'a> {
                                         self.current_screen = CurrentScreen::Diff(Box::new(diff));
                                     }
                                 }
+                                Char('h') => match self.history() {
+                                    Ok(Some(history)) => {
+                                        self.current_screen =
+                                            CurrentScreen::History(Box::new(history));
+                                    }
+                                    Ok(None) => {}
+                                    Err(err) => {
+                                        self.current_screen = CurrentScreen::ShowHelp(popup_text(
+                                            "error",
+                                            err.to_string().into(),
+                                        ));
+                                    }
+                                },
                                 Char('t') => {
                                     self.current_screen = CurrentScreen::EnterProperty((
                                         popup_input("add tags", "enter tags", "", 1),
@@ -1024,6 +1069,11 @@ impl<'a> ProcessEvent for Snapshots<'a> {
                 }
                 DiffResult::None => {}
             },
+            CurrentScreen::History(history) => match history.input(event)? {
+                HistoryResult::Exit => return Ok(true),
+                HistoryResult::Return => self.current_screen = CurrentScreen::Snapshots,
+                HistoryResult::None => {}
+            },
         }
         Ok(false)
     }
@@ -1038,6 +1088,11 @@ impl<'a> Draw for Snapshots<'a> {
 
         if let CurrentScreen::Diff(diff) = &mut self.current_screen {
             diff.draw(area, f);
+            return;
+        }
+
+        if let CurrentScreen::History(history) = &mut self.current_screen {
+            history.draw(area, f);
             return;
         }
 
@@ -1066,5 +1121,87 @@ impl<'a> Draw for Snapshots<'a> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::tui::ls::tests::get_test_repo;
+
+    fn press(app: &mut Snapshots<'_>, code: KeyCode) {
+        assert!(!app.input(Event::Key(code.into())).unwrap());
+    }
+
+    #[test]
+    fn history_uses_the_marked_snapshots_or_else_the_selected_group() {
+        let (_dir, repo) = get_test_repo();
+        let mut app = Snapshots::new(
+            &repo,
+            SnapshotFilter::default(),
+            SnapshotGroupCriterion::default(),
+        )
+        .unwrap();
+        let snapshot = |hostname: &str, description: &str| {
+            let mut snapshot = app.snapshots[0].clone();
+            snapshot.hostname = hostname.to_string();
+            snapshot.description = Some(description.to_string());
+            snapshot
+        };
+        app.snapshots = vec![
+            snapshot("a", "a1"),
+            snapshot("b", "b1"),
+            snapshot("b", "b2"),
+        ];
+        app.snaps_status = vec![SnapStatus::default(); 3];
+        app.apply_view();
+        let history = |app: &Snapshots<'_>| -> Vec<_> {
+            app.history_snapshots()
+                .into_iter()
+                .filter_map(|sn| sn.description)
+                .collect()
+        };
+
+        let last_group = app.tree.iter_open().count() - 1;
+        app.table.widget.select(Some(last_group));
+        assert_eq!(history(&app), ["b1", "b2"]);
+
+        app.snaps_status[0].marked = true;
+        app.snaps_status[2].marked = true;
+        assert_eq!(history(&app), ["a1", "b2"]);
+    }
+
+    #[test]
+    fn opens_and_leaves_the_history() {
+        let (_dir, repo) = get_test_repo();
+        let mut app = Snapshots::new(
+            &repo,
+            SnapshotFilter::default(),
+            SnapshotGroupCriterion::default(),
+        )
+        .unwrap();
+        press(&mut app, KeyCode::Char('h'));
+        assert!(matches!(app.current_screen, CurrentScreen::History(_)));
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Char('y'));
+        assert!(matches!(app.current_screen, CurrentScreen::Snapshots));
+    }
+
+    #[test]
+    fn stays_open_if_the_history_cannot_be_read() {
+        let (_dir, repo) = get_test_repo();
+        let mut app = Snapshots::new(
+            &repo,
+            SnapshotFilter::default(),
+            SnapshotGroupCriterion::default(),
+        )
+        .unwrap();
+        for snapshot in &mut app.snapshots {
+            snapshot.tree = "9".repeat(64).parse().unwrap();
+        }
+        press(&mut app, KeyCode::Char('h'));
+        assert!(matches!(app.current_screen, CurrentScreen::ShowHelp(_)));
+        press(&mut app, KeyCode::Esc);
+        assert!(matches!(app.current_screen, CurrentScreen::Snapshots));
     }
 }

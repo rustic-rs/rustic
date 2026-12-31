@@ -1,5 +1,6 @@
 //! `tui` subcommand
 mod diff;
+mod history;
 mod ls;
 mod progress;
 mod restore;
@@ -9,6 +10,7 @@ mod tree;
 mod widgets;
 
 pub use diff::Diff;
+pub use history::History;
 pub use ls::Ls;
 pub use snapshots::Snapshots;
 

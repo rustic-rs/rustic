@@ -143,6 +143,7 @@ pub struct Diff<'a> {
     summary_map: SummaryMap,
     ignore_metadata: bool,
     ignore_identical: bool,
+    close_with_esc: bool,
 }
 
 pub enum DiffResult {
@@ -198,11 +199,37 @@ impl<'a> Diff<'a> {
             summary_map,
             ignore_metadata: true,
             ignore_identical: true,
+            close_with_esc: false,
         };
         tree.nodes.retain(|node| app.show_node(node));
         app.tree = tree;
         app.update_table();
         Ok(app)
+    }
+
+    /// Use the keys of a popup: Esc closes the view, and going back stops at the compared dirs
+    pub const fn close_with_esc(mut self) -> Self {
+        self.close_with_esc = true;
+        self
+    }
+
+    fn info_text(&self) -> String {
+        if self.close_with_esc {
+            INFO_TEXT.replace("(Esc) quit", "(Esc) close")
+        } else {
+            INFO_TEXT.to_string()
+        }
+    }
+
+    fn help_text(&self) -> String {
+        if self.close_with_esc {
+            HELP_TEXT.replace(
+                "      q,Esc : exit",
+                "        Esc : close the diff view\n          q : exit",
+            )
+        } else {
+            HELP_TEXT.to_string()
+        }
     }
 
     fn node_changed(&self, node: &DiffNode) -> NodeDiff {
@@ -465,14 +492,17 @@ impl<'a> ProcessEvent for Diff<'a> {
                 Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                     Enter | Right => self.enter()?,
                     Backspace | Left => {
-                        if self.in_root() {
+                        if !self.in_root() {
+                            self.goback();
+                        } else if !self.close_with_esc {
                             self.current_screen = CurrentScreen::PromptLeave(popup_prompt(
                                 "leave diff",
                                 "do you want to leave the diff view? (y/n)".into(),
                             ));
-                        } else {
-                            self.goback();
                         }
+                    }
+                    Esc if self.close_with_esc => {
+                        return Ok(DiffResult::Return(std::mem::take(&mut self.summary_map)));
                     }
                     Esc | Char('q') => {
                         self.current_screen = CurrentScreen::PromptExit(popup_prompt(
@@ -482,7 +512,7 @@ impl<'a> ProcessEvent for Diff<'a> {
                     }
                     Char('?') => {
                         self.current_screen =
-                            CurrentScreen::ShowHelp(popup_text("help", HELP_TEXT.into()));
+                            CurrentScreen::ShowHelp(popup_text("help", self.help_text().into()));
                     }
                     Char('m') => self.toggle_ignore_metadata()?,
                     Char('d') => self.toggle_ignore_identical()?,
@@ -538,7 +568,7 @@ impl<'a> Draw for Diff<'a> {
         // draw the footer
         let buffer_bg = tailwind::SLATE.c950;
         let row_fg = tailwind::SLATE.c200;
-        let info_footer = Paragraph::new(Line::from(INFO_TEXT))
+        let info_footer = Paragraph::new(Line::from(self.info_text()))
             .style(Style::new().fg(row_fg).bg(buffer_bg))
             .centered();
         f.render_widget(info_footer, rects[1]);
@@ -559,6 +589,7 @@ impl<'a> Draw for Diff<'a> {
 mod tests {
     use super::*;
     use crate::commands::tui::ls::tests::get_repo_with_metadata_change;
+    use ratatui::backend::TestBackend;
 
     #[test]
     fn toggling_metadata_updates_the_shown_entries() {
@@ -572,5 +603,61 @@ mod tests {
             _ = app.input(Event::Key(KeyCode::Char('m').into())).unwrap();
             assert_eq!(app.tree.nodes.len(), shown);
         }
+    }
+
+    fn press(app: &mut Diff<'_>, code: KeyCode) -> DiffResult {
+        app.input(Event::Key(code.into())).unwrap()
+    }
+
+    fn render(app: &mut Diff<'_>) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(150, 30)).unwrap();
+        _ = terminal.draw(|f| app.draw(f.area(), f)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn asks_before_exiting_or_leaving() {
+        let (_dir, repo, snapshots) = get_repo_with_metadata_change();
+        let [old, new] = snapshots.try_into().unwrap();
+        let mut app = Diff::new(&repo, old, new, "", "", SummaryMap::default()).unwrap();
+        assert!(render(&mut app).contains("(Esc) quit"));
+
+        assert!(!press(&mut app, KeyCode::Esc).exit());
+        assert!(matches!(app.current_screen, CurrentScreen::PromptExit(_)));
+        _ = press(&mut app, KeyCode::Char('n'));
+
+        assert!(!press(&mut app, KeyCode::Backspace).exit());
+        assert!(matches!(app.current_screen, CurrentScreen::PromptLeave(_)));
+        let result = press(&mut app, KeyCode::Char('y'));
+        assert!(matches!(result, DiffResult::Return(_)));
+    }
+
+    #[test]
+    fn can_be_closed_with_esc() {
+        let (_dir, repo, snapshots) = get_repo_with_metadata_change();
+        let [old, new] = snapshots.try_into().unwrap();
+        let mut app = Diff::new(&repo, old, new, "", "", SummaryMap::default())
+            .unwrap()
+            .close_with_esc();
+        assert!(render(&mut app).contains("(Esc) close"));
+        _ = press(&mut app, KeyCode::Char('?'));
+        assert!(render(&mut app).contains("Esc : close"));
+        assert!(!press(&mut app, KeyCode::Esc).exit());
+
+        _ = press(&mut app, KeyCode::Enter);
+        assert!(!app.in_root());
+        for _ in 0..2 {
+            assert!(!press(&mut app, KeyCode::Backspace).exit());
+            assert!(app.in_root());
+            assert!(matches!(app.current_screen, CurrentScreen::Diff));
+        }
+
+        _ = press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.current_screen, CurrentScreen::PromptExit(_)));
+        _ = press(&mut app, KeyCode::Char('n'));
+
+        _ = press(&mut app, KeyCode::Enter);
+        let result = press(&mut app, KeyCode::Esc);
+        assert!(matches!(result, DiffResult::Return(_)));
     }
 }

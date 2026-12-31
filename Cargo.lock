@@ -6075,6 +6075,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
+ "similar",
  "subst",
  "tar",
  "tempfile",

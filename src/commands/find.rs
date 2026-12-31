@@ -53,10 +53,24 @@ pub(crate) struct FindCmd {
     /// Show uid/gid instead of user/group
     #[clap(long, long("numeric-uid-gid"))]
     numeric_id: bool,
+
+    #[cfg(feature = "tui")]
+    /// Browse the files of all snapshots and their versions in interactive UI mode, starting at --path
+    #[clap(long, short, conflicts_with_all = ["glob", "iglob"])]
+    interactive: bool,
 }
 
 impl Runnable for FindCmd {
     fn run(&self) {
+        #[cfg(feature = "tui")]
+        if self.interactive {
+            if let Err(err) = self.run_interactive() {
+                status_err!("{}", err);
+                RUSTIC_APP.shutdown(Shutdown::Crash);
+            }
+            return;
+        }
+
         if let Err(err) = RUSTIC_APP
             .config()
             .repository
@@ -69,6 +83,22 @@ impl Runnable for FindCmd {
 }
 
 impl FindCmd {
+    #[cfg(feature = "tui")]
+    fn run_interactive(&self) -> Result<()> {
+        use crate::{commands::tui, repository::get_snapots_from_ids};
+
+        tui::run(|progress| {
+            RUSTIC_APP
+                .config()
+                .repository
+                .run_indexed_with_progress(progress.clone(), |repo| {
+                    let snapshots = get_snapots_from_ids(&repo, &self.ids)?;
+                    let history = tui::History::new(&repo, snapshots, self.path.as_deref())?;
+                    tui::run_app(progress.terminal, history)
+                })
+        })
+    }
+
     fn inner_run(&self, repo: IndexedRepo) -> Result<()> {
         let grouped = get_global_grouped_snapshots(&repo, &self.ids)?;
         for group in grouped.groups {

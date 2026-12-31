@@ -62,24 +62,27 @@ impl SnapshotCmd {
     fn inner_run(&self, repo: OpenRepo) -> Result<()> {
         #[cfg(feature = "tui")]
         if self.interactive {
+            let config = RUSTIC_APP.config();
+            // The TUI opens the repository again. Use the key of the open one: the terminal is in
+            // raw mode by then, so Enter would not submit a password prompt.
+            let mut repository = config.repository.clone();
+            repository.credential_opts.key = Some(serde_json::to_string(&repo.key())?);
+
             return tui::run(|progress| {
-                let config = RUSTIC_APP.config();
-                config
-                    .repository
-                    .run_indexed_with_progress(progress.clone(), |repo| {
-                        let p = progress.progress(
-                            ProgressType::Spinner,
-                            "starting rustic in interactive mode...",
-                        );
-                        p.finish();
-                        // create app and run it
-                        let snapshots = tui::Snapshots::new(
-                            &repo,
-                            config.snapshot_filter.clone(),
-                            config.global.group_by.unwrap_or_default(),
-                        )?;
-                        tui::run_app(progress.terminal, snapshots)
-                    })
+                repository.run_indexed_with_progress(progress.clone(), |repo| {
+                    let p = progress.progress(
+                        ProgressType::Spinner,
+                        "starting rustic in interactive mode...",
+                    );
+                    p.finish();
+                    // create app and run it
+                    let snapshots = tui::Snapshots::new(
+                        &repo,
+                        config.snapshot_filter.clone(),
+                        config.global.group_by.unwrap_or_default(),
+                    )?;
+                    tui::run_app(progress.terminal, snapshots)
+                })
             });
         }
 

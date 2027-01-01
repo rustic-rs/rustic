@@ -1,6 +1,11 @@
 //! `key` subcommand
 
-use crate::{Application, RUSTIC_APP, jinja::output_key, repository::OpenRepo, status_err};
+use crate::{
+    Application, RUSTIC_APP,
+    jinja::output_key,
+    repository::{OpenRepo, ask_password},
+    status_err,
+};
 
 use std::path::PathBuf;
 
@@ -71,11 +76,14 @@ impl NewPasswordOptions {
         let pass = if let Some(Credentials::Password(pass)) = pass_opts.credentials()? {
             pass
         } else {
-            Password::new()
+            let prompt = Password::new()
                 .with_prompt(text)
                 .allow_empty_password(true)
-                .with_confirmation("confirm password", "passwords do not match")
-                .interact()?
+                .with_confirmation("confirm password", "passwords do not match");
+            ask_password(
+                prompt,
+                "`--new-password`, `--new-password-file` or `--new-password-command`",
+            )?
         };
         Ok(pass)
     }

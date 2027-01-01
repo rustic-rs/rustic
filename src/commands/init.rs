@@ -7,7 +7,7 @@ use dialoguer::Password;
 
 use crate::{
     Application, RUSTIC_APP,
-    repository::{OpenRepo, Repo},
+    repository::{OpenRepo, PASSWORD_OPTIONS, Repo, ask_password},
 };
 
 use rustic_core::{ConfigOptions, CredentialOptions, Credentials, KeyOptions};
@@ -114,12 +114,11 @@ pub(crate) fn init(
 
 pub(crate) fn init_credentials(credential_opts: &CredentialOptions) -> Result<Credentials> {
     let credentials = credential_opts.credentials()?.unwrap_or_else(|| {
-        match Password::new()
+        let prompt = Password::new()
             .with_prompt("enter password for new key")
             .allow_empty_password(true)
-            .with_confirmation("confirm password", "passwords do not match")
-            .interact()
-        {
+            .with_confirmation("confirm password", "passwords do not match");
+        match ask_password(prompt, PASSWORD_OPTIONS) {
             Ok(pass) => Credentials::Password(pass),
             Err(err) => {
                 status_err!("{}", err);

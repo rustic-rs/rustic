@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::io::ErrorKind;
 use std::ops::Deref;
 
 use abscissa_core::Application;
@@ -25,6 +26,20 @@ use crate::{RUSTIC_APP, config::hooks::Hooks, filtering::SnapshotFilter};
 
 pub(super) mod constants {
     pub(super) const MAX_PASSWORD_RETRIES: usize = 5;
+}
+
+/// The options which set the repository password, both in the profile and on the command line
+pub(crate) const PASSWORD_OPTIONS: &str = "`password`, `password-file` or `password-command`";
+
+/// Ask for a password. If this is not possible, the error names the `options` to use instead.
+pub(crate) fn ask_password(prompt: Password<'_>, options: &str) -> Result<String> {
+    prompt.interact().map_err(|err| match err {
+        // dialoguer prompts on stderr and returns this error if stderr is not a terminal
+        dialoguer::Error::IO(io) if io.kind() == ErrorKind::NotConnected => anyhow!(
+            "no password given and cannot ask for it, as stderr is not a terminal. Please use the option {options}."
+        ),
+        err => err.into(),
+    })
 }
 
 #[derive(Clone, Default, Debug, Parser, Serialize, Deserialize, Merge)]
@@ -130,10 +145,10 @@ impl Repo {
             Some(credentials) => Ok(open(self.0, &credentials)?),
             None => {
                 for _ in 0..constants::MAX_PASSWORD_RETRIES {
-                    let pass = Password::new()
+                    let prompt = Password::new()
                         .with_prompt("enter repository password")
-                        .allow_empty_password(true)
-                        .interact()?;
+                        .allow_empty_password(true);
+                    let pass = ask_password(prompt, PASSWORD_OPTIONS)?;
                     match open(self.0.clone(), &Credentials::Password(pass)) {
                         Ok(repo) => return Ok(repo),
                         Err(err) if err.is_incorrect_password() => continue,
